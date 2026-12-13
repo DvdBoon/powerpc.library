@@ -275,6 +275,8 @@ Exceptions:
   WarpOS's SetCache does.
 - PutMsgPPC(), ReplyMsgPPC() and SignalPPC() can be called from handlers, as
   WarpOS documents. A handler must not read or write Amiga memory.
+- SignalPPC() from a handler keeps every signal queued for a task; WarpOS
+  kept only the last one.
 - A PPC program's load from Amiga memory (through the library's exception
   handler) waited for ever when the 68k did not answer; it is refused after 2
   seconds now, like any memory error.
