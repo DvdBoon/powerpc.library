@@ -50,6 +50,11 @@ void kprintf(STRPTR format, ...);
 #define _LVOAllocMem            -198
 #define _LVOAddTask             -282
 #define _LVORemTask             -288
+#define _LVORead                -42     //NDK 3.9 fd/dos_lib.fd, as the four below; those are patched on an A1200 TX only
+#define _LVOCreateProc          -138
+#define _LVOCreateNewProc       -498
+#define _LVORunCommand          -504
+#define _LVOSystemTagList       -606
 
 #define LIBFUNC68K __entry
 #define FUNC68K __entry
@@ -63,6 +68,13 @@ PATCH68K APTR   patchAllocMem  (__reg("d0") ULONG byteSize, __reg("d1") ULONG at
 PATCH68K APTR   patchAddTask   (__reg("a1") struct Task* myTask, __reg("a2") APTR initialPC,
                        __reg("a3") APTR finalPC, __reg("a6") struct ExecBase* SysBase);
 PATCH68K void   patchRemTask   (__reg("a1") struct Task* myTask, __reg("a6") struct ExecBase* SysBase);
+PATCH68K struct MsgPort* patchCreateProc   (__reg("d1") STRPTR name, __reg("d2") LONG pri, __reg("d3") BPTR segList,
+                       __reg("d4") LONG stackSize, __reg("a6") struct DosLibrary* DOSBase);
+PATCH68K struct Process* patchCreateNewProc(__reg("d1") struct TagItem* tags, __reg("a6") struct DosLibrary* DOSBase);
+PATCH68K LONG   patchRunCommand(__reg("d1") BPTR seg, __reg("d2") LONG stackSize, __reg("d3") STRPTR params,
+                       __reg("d4") LONG paramLen, __reg("a6") struct DosLibrary* DOSBase);
+PATCH68K LONG   patchSystemTagList(__reg("d1") STRPTR command, __reg("d2") struct TagItem* tags,
+                       __reg("a6") struct DosLibrary* DOSBase);
 #define SYSEXIT_SLOTS   16                      //different ROM final PCs patchAddTask can keep; functions68k.s makes as many routines
 extern APTR     SysExitStubs[SYSEXIT_SLOTS];    //functions68k.s: slot n's final PC routine, given to a process whose own is in ROM (P2)
 PATCH68K void   SysExitHelper  (void);   //its cleanup, called with every register saved
@@ -84,6 +96,7 @@ void   PrintCrtErr  (struct InternalConsts* myConsts, UBYTE* crterrtext);
 void   PrintError   (struct ExecBase* SysBase, UBYTE* errortext);
 void   MasterControl(void);
 void   Run68KCode   (__reg("a6") struct ExecBase* SysBase, __reg("a0") struct PPCArgs* PPStruct);
+void   Run68KCall   (struct ExecBase* SysBase, struct PPCArgs* args);     //Run68KCode, with an A1200 TX's buffer for Read()
 void   commonRemTask(__reg("a1") struct Task* myTask, __reg("d0") ULONG flag, __reg("a6") struct ExecBase* SysBase);
 ULONG  ChangeStackRamLib(__reg("d0") ULONG size, __reg("a6")struct ExecBase* SysBase);
 

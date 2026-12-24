@@ -597,7 +597,7 @@ LIBFUNC68K LONG myWaitForPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __r
                     thisTask->tc_SigRecvd |= myFrame->mf_Signals;
                     myMirror->mt_PPCTask = myFrame->mf_PPCTask;
 
-                    Run68KCode(SysBase, &myFrame->mf_PPCArgs);
+                    Run68KCall(SysBase, &myFrame->mf_PPCArgs);
 
                     /* not cleared: the copy below overwrites all 192 bytes (G1 D) */
                     struct MsgFrame* doneFrame = CreateMsgFrameNoClear(PowerPCBase);

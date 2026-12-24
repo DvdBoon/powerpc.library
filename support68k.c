@@ -36,6 +36,8 @@
 #include "Internals68k.h"
 
 extern APTR OldLoadSeg, OldNewLoadSeg, OldAllocMem, OldAddTask, OldRemTask;
+extern APTR OldCreateProc, OldCreateNewProc, OldRunCommand, OldSystemTagList;
+extern ULONG a1200Mediator;
 extern struct ExecBase* mySysBase;
 extern struct PPCBase* myPPCBase;
 
@@ -550,7 +552,190 @@ PATCH68K APTR patchAddTask(__reg("a1") struct Task* myTask, __reg("a2") APTR ini
             }
         }
     }
+
+    /*
+     * A process that a PPC program starts on an A1200 TX is a PPC process too,
+     * but its structure is in Amiga memory (below), so patchAllocMem cannot tell
+     * from its address. Both flags are set only inside CreateProc or CreateNewProc.
+     */
+    if ((SysBase->ThisTask->tc_Flags & (TF_WARN | TF_PPC)) == (TF_WARN | TF_PPC))
+    {
+        APTR added;
+
+        Forbid();
+        if (added = (*AddTask_ptr)(myTask, initialPC, finalPC, SysBase))
+        {
+            myTask->tc_Flags |= TF_PPC;         //before it runs for the first time
+        }
+        Permit();
+
+        return added;
+    }
+
     return ((*AddTask_ptr)(myTask, initialPC, finalPC, SysBase));
+}
+
+/********************************************************************************************
+*
+*	A1200 TX: stacks, task structures and Read() buffers in Amiga memory
+*
+*********************************************************************************************/
+
+/*
+ * ONLY ON AN A1200 WITH A MEDIATOR TX (a1200Mediator, libinit.c). The 68k sees PCI
+ * memory there through windows that mmu.library moves when an access misses, so
+ * what the 68k uses all the time belongs in Amiga memory (the user, 24 Dec 2026:
+ * "68k was kept outside of ppc memor as much as possible as that is what is
+ * moving the window").
+ *
+ * 17.13b patches the same four functions there (powerpc.s:3174-3225; on for every
+ * A1200, :1778-1783). DIVERGES in these points (the user: "if you can do better
+ * patches, be my guest"):
+ *
+ *  - the flags are put back as they were. 17.13b clears TB_WARN, also when the
+ *    call was made inside another one, and RunCommand's caller loses TB_PPC for
+ *    good: what a PPC program allocates after it has run a command is then in
+ *    Amiga memory, which the PPC cannot reach;
+ *  - the new process gets TF_PPC in patchAddTask, before it runs. 17.13b sets it
+ *    after the call and on its result (ReturnPatch2, :3213-3224), which is a
+ *    message port for CreateProc and can be 0 for both.
+ *
+ * A process started by SystemTagList does not get TF_PPC: MATCHES (ReturnPatch,
+ * :3205-3211). WarpOS has no such patches. tests/a1200tx.c.
+ */
+
+/*
+ * Sets the flags of mask in the running task to those in flags; returns what they
+ * were. Under Disable: exec's own flags are in the same byte, and an interrupt
+ * may set one between the read and the write.
+ */
+static UBYTE swapTaskFlags(struct ExecBase* SysBase, UBYTE mask, UBYTE flags)
+{
+    struct Task* myTask = SysBase->ThisTask;
+    UBYTE oldFlags;
+
+    Disable();
+    oldFlags = myTask->tc_Flags;
+    myTask->tc_Flags = (UBYTE)((oldFlags & ~mask) | flags);
+    Enable();
+
+    return (UBYTE)(oldFlags & mask);
+}
+
+PATCH68K struct MsgPort* patchCreateProc(__reg("d1") STRPTR name, __reg("d2") LONG pri, __reg("d3") BPTR segList,
+                  __reg("d4") LONG stackSize, __reg("a6") struct DosLibrary* DOSBase)
+{
+    struct MsgPort* (*CreateProc_ptr)(__reg("d1") STRPTR, __reg("d2") LONG, __reg("d3") BPTR,
+                  __reg("d4") LONG, __reg("a6") struct DosLibrary*) = OldCreateProc;
+
+    struct MsgPort* newPort;
+    UBYTE oldFlags = swapTaskFlags(mySysBase, TF_WARN, TF_WARN);
+
+    newPort = (*CreateProc_ptr)(name, pri, segList, stackSize, DOSBase);
+
+    swapTaskFlags(mySysBase, TF_WARN, oldFlags);
+
+    return newPort;
+}
+
+PATCH68K struct Process* patchCreateNewProc(__reg("d1") struct TagItem* tags, __reg("a6") struct DosLibrary* DOSBase)
+{
+    struct Process* (*CreateNewProc_ptr)(__reg("d1") struct TagItem*, __reg("a6") struct DosLibrary*) = OldCreateNewProc;
+
+    struct Process* newProcess;
+    UBYTE oldFlags = swapTaskFlags(mySysBase, TF_WARN, TF_WARN);
+
+    newProcess = (*CreateNewProc_ptr)(tags, DOSBase);
+
+    swapTaskFlags(mySysBase, TF_WARN, oldFlags);
+
+    return newProcess;
+}
+
+/*
+ * The command runs on this process, so TF_WARN would hold for all it allocates.
+ * TF_PPC is off instead: the stack that RunCommand makes is in Amiga memory, and
+ * the command gets TF_PPC when it opens this library.
+ */
+PATCH68K LONG patchRunCommand(__reg("d1") BPTR seg, __reg("d2") LONG stackSize, __reg("d3") STRPTR params,
+                  __reg("d4") LONG paramLen, __reg("a6") struct DosLibrary* DOSBase)
+{
+    LONG (*RunCommand_ptr)(__reg("d1") BPTR, __reg("d2") LONG, __reg("d3") STRPTR,
+                  __reg("d4") LONG, __reg("a6") struct DosLibrary*) = OldRunCommand;
+
+    LONG result;
+    UBYTE oldFlags = swapTaskFlags(mySysBase, TF_PPC, 0);
+
+    result = (*RunCommand_ptr)(seg, stackSize, params, paramLen, DOSBase);
+
+    swapTaskFlags(mySysBase, TF_PPC, oldFlags);
+
+    return result;
+}
+
+/* a Shell and its commands: no TF_PPC for the new process, see above */
+PATCH68K LONG patchSystemTagList(__reg("d1") STRPTR command, __reg("d2") struct TagItem* tags,
+                  __reg("a6") struct DosLibrary* DOSBase)
+{
+    LONG (*SystemTagList_ptr)(__reg("d1") STRPTR, __reg("d2") struct TagItem*, __reg("a6") struct DosLibrary*) = OldSystemTagList;
+
+    LONG result;
+    UBYTE oldFlags = swapTaskFlags(mySysBase, TF_WARN | TF_PPC, TF_WARN);
+
+    result = (*SystemTagList_ptr)(command, tags, DOSBase);
+
+    swapTaskFlags(mySysBase, TF_WARN | TF_PPC, oldFlags);
+
+    return result;
+}
+
+/*
+ * EVERY 68k CALL THE PPC MAKES WITH Run68K comes through here. On an A1200 TX a
+ * dos.library Read() into PPC memory goes by way of a buffer in Amiga memory: the
+ * disk's driver fills it, and then the 68k copies it to its place.
+ *
+ * 17.13b does this too (powerpc.s:3991-4024, :4053-4064). DIVERGES: it buffers a
+ * call at offset -42 of any library, keeps the one buffer of all tasks in a global,
+ * does not test the allocation, copies the full size after a short read, and
+ * leaves the buffer's address in the d2 the PPC gets back. Without Amiga memory for
+ * the buffer the read goes straight to its place, as on every other machine.
+ */
+void Run68KCall(struct ExecBase* SysBase, struct PPCArgs* args)
+{
+    if ((a1200Mediator) && (args->PP_Code == (APTR)myPPCBase->PPC_DosLib) && (args->PP_Offset == _LVORead))
+    {
+        ULONG place = args->PP_Regs[2];         //d2
+        LONG  size  = (LONG)args->PP_Regs[3];   //d3
+
+        if ((size > 0) && (TypeOfMem((APTR)place) & MEMF_PPC))
+        {
+            UBYTE oldFlags = swapTaskFlags(SysBase, TF_WARN, TF_WARN);
+            APTR  buffer   = AllocVec(size, MEMF_PUBLIC);
+
+            swapTaskFlags(SysBase, TF_WARN, oldFlags);
+
+            if ((buffer) && (!(TypeOfMem(buffer) & MEMF_PPC)))
+            {
+                LONG done;
+
+                args->PP_Regs[2] = (ULONG)buffer;
+                Run68KCode(SysBase, args);
+                args->PP_Regs[2] = place;
+
+                done = (LONG)args->PP_Regs[0];
+                if ((done > 0) && (done <= size))
+                {
+                    CopyMem(buffer, (APTR)place, done);
+                }
+                FreeVec(buffer);
+
+                return;
+            }
+            FreeVec(buffer);                    //in PPC memory after all, or none (0 is allowed)
+        }
+    }
+
+    Run68KCode(SysBase, args);
 }
 
 /********************************************************************************************
@@ -561,8 +746,9 @@ PATCH68K APTR patchAddTask(__reg("a1") struct Task* myTask, __reg("a2") APTR ini
 
 /*
  * P1 (REVIEW-LIB.md, 10 Nov 2026): this is 17.13b's NewAlloc again
- * (powerpc.s:3251-3340), less its A1200 patches (TB_WARN), which the library
- * does not install. The port to C had lost four things:
+ * (powerpc.s:3251-3340), with its TB_WARN test for the A1200 (:3265-3266) since
+ * 24 Dec 2026; only an A1200 TX ever sets that flag (TF_WARN, above). The port to
+ * C had lost four things:
  *
  *  - the filter let every request through that had FAST in it, whatever else it
  *    asked for (powerpc.s:3252-3260, "If FAST requested, redirect"); here a
@@ -595,9 +781,15 @@ PATCH68K APTR patchAllocMem(__reg("d0") ULONG byteSize, __reg("d1") ULONG attrib
         {
             return ((*AllocMem_ptr)(byteSize, attributes, SysBase));
         }
-    }               //TB_WARN (A1200) not yet implemented
+    }
 
     struct Task* myTask = SysBase->ThisTask;
+
+    if (myTask->tc_Flags & TF_WARN)             //a stack, a task structure or a Read() buffer on an A1200 TX
+    {
+        return ((*AllocMem_ptr)(byteSize, attributes, SysBase));
+    }
+
     char * myName = NULL;
     ULONG nameLen = 0;
 
@@ -1167,7 +1359,7 @@ FUNC68K void MirrorTask(void)
                 myTask->tc_SigRecvd |= myFrame->mf_Signals;
                 myFrame->mf_MirrorPort = mirrorPort;
 
-                Run68KCode(SysBase, &myFrame->mf_PPCArgs);
+                Run68KCall(SysBase, &myFrame->mf_PPCArgs);
 
                 /* not cleared: the copy below overwrites all 192 bytes (G1 D) */
                 struct MsgFrame* doneFrame = CreateMsgFrameNoClear(PowerPCBase);
@@ -2115,5 +2307,3 @@ struct MsgFrame* GetMsgFrame(struct PrivatePPCBase* PowerPCBase)
     return (struct MsgFrame*)msgFrame;
 }
 
-
-//CreateProc, CreateNewProc, RunCommand, SystemTagList

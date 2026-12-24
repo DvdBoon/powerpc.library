@@ -53,6 +53,8 @@
 #include "Internals68k.h"
 
 APTR OldLoadSeg, OldNewLoadSeg, OldAllocMem, OldAddTask, OldRemTask;
+APTR OldCreateProc, OldCreateNewProc, OldRunCommand, OldSystemTagList;     //patched on an A1200 TX only
+ULONG a1200Mediator;       //1 on an A1200 with a Mediator TX (findOpenPci); zero at load (BSS)
 struct PPCBase* myPPCBase;
 struct ExecBase* mySysBase;
 
@@ -227,6 +229,10 @@ static const ULONG cardList[] =
 #define RADEON_HDR      64              /* the MemHeader and its name, before the free chunk */
 #define RADEON_PRI      -15             /* 17.13b's priority for "pcidma memory" (powerpc.s:416) */
 #define RADEON_NAME     "radeon memory"
+
+/* an A1200 TX through openpci.library (findOpenPci) */
+#define A1200_PCILOW    0x20000000      /* openpci.library puts the PCI memory at 512 MB or higher (0xfbc) */
+#define A1200_PRI       -5              /* the PPC memory's priority there: after the Amiga's fast memory, before chip memory (-10) */
 
 static const ULONG atiList[] =
 {
@@ -427,7 +433,8 @@ struct PPCBase *mymakeLibrary(struct InternalConsts *myConsts, ULONG funPointer)
  * NO FindConfigDev HERE, and nothing falls back once openpci.library is open.
  * It takes the ConfigDevs of the Mediator and the FireStorm off the system's
  * list (40.16, its code at 0xce8) and puts its own there (openpci.doc, PCI TO
- * EXPANSION MAPPING), so the other two paths no longer find a board.
+ * EXPANSION MAPPING), so the other two paths no longer find a board. The one
+ * look for a ConfigDev in this path is for openpci.library's own, on an A1200.
  *
  * It cannot set PCI memory aside for a card. The init tool PPCInit (ppcinit/,
  * the last line of ENVARC:PCI-Configuration) gives it the size of the card's
@@ -460,10 +467,29 @@ static ULONG openPciAttr(struct InternalConsts* myConsts, struct pci_dev* card, 
  * With openpci.library open: sets the board (ic_pciType), the PPC card's kind
  * (ic_deviceID) and where PCI address 0 is for the 68k (ic_bridgeBase), and
  * returns the PPC card, the first of cardList that is there. NULL after a message.
+ *
+ * AN A1200, ONLY WITH A MEDIATOR TX AND ONLY HERE (24 Dec 2026, the user: "The
+ * a1200 support should only be there when running on openpci.library. As that
+ * ties in directly with the mmu.library which is needed to move the windows").
+ * openpci.library puts all PCI memory at 512 MB or higher and shows it to the 68k
+ * through two windows of 4 MB, which mmu.library moves when an access misses
+ * (40.16, its code at 0xf14, 0x26ba and 0x1482). The PPC sees its own memory and
+ * the PCI bus without a window. The other A1200 Mediators have one window.
+ *
+ *  - The TX: openpci.library's own ConfigDev for the board carries the real
+ *    manufacturer and product in er_SerialNumber (0xc62). pci_bus() only tells
+ *    that it is some A1200 board. 17.13b: MATCHES, of the A1200 boards it takes
+ *    the TX alone (powerpc.s:187-192).
+ *  - Older than 40.10 "did not work reliably on 68040 based 1200 mediator boards"
+ *    (openpci68k.readme, release 40.10).
+ *  - Without mmu.library, or with VirtualMapping off, PCI memory is the board's
+ *    own 8 MB at PCI address 0, too small for any PPC card.
  */
 static struct pci_dev* findOpenPci(struct InternalConsts* myConsts)
 {
     struct Library* OpenPciBase = (struct Library*)myConsts->ic_PciBase;
+    struct ExpansionBase* ExpansionBase = myConsts->ic_ExpansionBase;
+    struct ConfigDev* board;
     struct pci_dev* card;
     ULONG busses = pci_bus();
     ULONG n;
@@ -475,6 +501,25 @@ static struct pci_dev* findOpenPci(struct InternalConsts* myConsts)
     else if (busses & MediatorZ4Bus)
     {
         myConsts->ic_pciType = VENDOR_ELBOX;
+    }
+    else if (busses & MediatorA1200Bus)
+    {
+        if ((OpenPciBase->lib_Version == VERPCIO) && (OpenPciBase->lib_Revision < REVPCIO))
+        {
+            PrintCrtErr(myConsts, "An A1200 needs openpci.library V40.10+");
+            return NULL;
+        }
+
+        board = FindConfigDev(NULL, OPENPCI_A1200, 0);
+
+        if ((!(board)) || (board->cd_Rom.er_SerialNumber != (((ULONG)VENDOR_ELBOX << 16) | MEDIATOR_1200TX)))
+        {
+            PrintCrtErr(myConsts, "Of the A1200 Mediators only the TX is supported");
+            return NULL;
+        }
+
+        myConsts->ic_pciType = VENDOR_ELBOX;
+        a1200Mediator = 1;
     }
     else
     {
@@ -490,6 +535,12 @@ static struct pci_dev* findOpenPci(struct InternalConsts* myConsts)
             myConsts->ic_bridgeBase = openPciAttr(myConsts, card, PRM_PCIToHostOffset);
 
             D(("openpci.library: busses %08lx, PPC card %08lx at %08lx, PCI address 0 at %08lx\n", busses, cardList[n], card, myConsts->ic_bridgeBase));
+
+            if ((a1200Mediator) && (openPciAttr(myConsts, card, PRM_PCIMemWindowHigh) <= A1200_PCILOW))
+            {
+                PrintCrtErr(myConsts, "No PCI memory windows: mmu.library V46+ needed");
+                return NULL;
+            }
 
             return card;
         }
@@ -1385,8 +1436,14 @@ __entry struct PPCBase *LibInit(__reg("d0") struct PPCBase *ppcbase,
         bytesFree = (cardData->id_MemSize - myZeroPage->zp_PageTableSize - MEM_GAP - sizeof(struct MemHeader));
     }
 
+    /*
+     * ON AN A1200 TX the 68k reaches this memory through windows that have to be
+     * moved, so what nobody asked PPC memory for comes from the Amiga's own fast
+     * memory as long as there is any. MEMF_PPC requests are served from here
+     * whatever the priority. 17.13b: DIVERGES, 1 on every board (powerpc.s:594).
+     */
     myPPCMemHeader->mh_Node.ln_Type = NT_MEMORY;
-    myPPCMemHeader->mh_Node.ln_Pri = 1;
+    myPPCMemHeader->mh_Node.ln_Pri = (a1200Mediator) ? A1200_PRI : 1;
     myPPCMemHeader->mh_Node.ln_Name = nameSpace;
     myPPCMemHeader->mh_First = (struct MemChunk*)((ULONG)myPPCMemHeader + sizeof(struct MemHeader));
 
@@ -1759,6 +1816,14 @@ __entry struct PPCBase *LibInit(__reg("d0") struct PPCBase *ppcbase,
     OldAddTask    = SetFunction((struct Library*)SysBase, _LVOAddTask,    (ULONG (*)())patchAddTask);
     OldRemTask    = SetFunction((struct Library*)SysBase, _LVORemTask,    (ULONG (*)())patchRemTask);
     OldAllocMem   = SetFunction((struct Library*)SysBase, _LVOAllocMem,   (ULONG (*)())patchAllocMem);
+
+    if (a1200Mediator)      //stacks and task structures in Amiga memory (support68k.c)
+    {
+        OldCreateProc    = SetFunction((struct Library*)DOSBase, _LVOCreateProc,    (ULONG (*)())patchCreateProc);
+        OldCreateNewProc = SetFunction((struct Library*)DOSBase, _LVOCreateNewProc, (ULONG (*)())patchCreateNewProc);
+        OldRunCommand    = SetFunction((struct Library*)DOSBase, _LVORunCommand,    (ULONG (*)())patchRunCommand);
+        OldSystemTagList = SetFunction((struct Library*)DOSBase, _LVOSystemTagList, (ULONG (*)())patchSystemTagList);
+    }
 
     Enable();
 
@@ -3543,8 +3608,9 @@ struct InitData* SetupHarrier(struct InternalConsts* myConsts, ULONG devfuncnum,
         /*
          * Both boards: the 512 MB of PCI memory the card is in, which the PPC sees at
          * their Amiga address + OFFSET_PCIMEM. The same values as the two branches below:
-         * a FireStorm's 512 MB begin at PCI address 0, a Mediator's at 0x60000000, where
-         * offset is 0.
+         * a FireStorm's 512 MB begin at PCI address 0, and offset is the board's address; a
+         * Mediator's begin at the board's address, and offset is 0. In both the board can be at
+         * 0x40000000 or 0x60000000 (the user, 24 Dec 2026); on an A1200 TX at 0x20000000 too.
          */
         value = ((pmepBase - offset) & 0xE0000000) + offset;
         value2 = ((-(offset + OFFSET_PCIMEM)) | XCSR_OTAT_ENA | XCSR_OTAT_WPE | XCSR_OTAT_SGE | XCSR_OTAT_RAE | XCSR_OTAT_MEM);

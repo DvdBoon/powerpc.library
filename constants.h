@@ -251,6 +251,7 @@
 #define MMUF_BAT                (1L<<1)
 #define MEM_GAP                 0x410000
 #define TF_PPC                  (1<<2)
+#define TF_WARN                 (1<<1)      /* 17.13b's TB_WARN: what this task allocates now stays in Amiga memory (A1200 TX, support68k.c) */
 #define VENDOR_ELBOX            0x89e
 #define MEDIATOR_MKII           33
 #define MEDIATOR_1200TX         60
@@ -258,6 +259,7 @@
 #define MEDIATOR_LOGIC          161
 #define MEDIATOR_1200LOGIC      188
 #define MEDIATOR_LOGICIII       191
+#define OPENPCI_A1200           1729        /* openpci.library's own ConfigDev of an A1200 Mediator, product 0 (libinit.c, findOpenPci) */
 
 #define VENDOR_E3B              0xe3b
 #define PROMETHEUS_FIRESTORM    0xc8

@@ -16,6 +16,8 @@ What is needed:
  
 - Amiga with Zorro III/PCI slots.
 - Elbox Mediator 3000Di/4000Di with 3.3V rail.
+- A1200: Elbox Mediator 1200 TX, with openpci.library 40.10 or higher and
+  mmu.library 46 or higher (17.17+). Not tested yet. No other A1200 boards.
 - Prometheus PCI Zorro III bridge with FireStorm upgrade (17.14).
 - 68040 or better.
 - A Radeon 92xx, 3DFX Voodoo3/4/5 or Permedia2 card (prometheus/17.14)
@@ -208,6 +210,10 @@ What has changed since 17.16:
   measures a Harrier's memory and sets aside as much of it as fits beside the
   other cards. A 512 MB Harrier can need "SetPri Device 1057:480b Pri 1" above
   PPCInit: beside a 128 MB Radeon that gives 320 MB instead of 256 MB.
+- A1200 with a Mediator 1200 TX, only through openpci.library (NOT tested yet).
+  Leave VirtualMapping on in ENVARC:PCI-Configuration and give the PPC card no
+  SetPri line there: the graphics card can then end up without an address.
+  Stacks and task structures of processes are kept in Amiga memory.
 
 What has changed since 17.15:
 

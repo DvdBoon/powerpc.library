@@ -43,7 +43,7 @@
 #elif defined(G4_EARLY_VEC)
 #define VSTRING "$VER: powerpc.library 17.16 (29.10.26) G4 early VEC test\r\n"
 #else
-#define VSTRING "$VER: powerpc.library 17.17 (18.11.26)\r\n"
+#define VSTRING "$VER: powerpc.library 17.17 (24.12.26)\r\n"
 #endif
 
 #define VERPCI      13
@@ -53,6 +53,7 @@
 #define REVPCIP     5
 
 #define VERPCIO     40
+#define REVPCIO     10      //for an A1200 TX only
 
 #define LIB_PRIORITY 0
 
