@@ -39,7 +39,10 @@ extern APTR OldLoadSeg, OldNewLoadSeg, OldAllocMem, OldAddTask, OldRemTask;
 extern struct ExecBase* mySysBase;
 extern struct PPCBase* myPPCBase;
 
-APTR  RemSysTask;
+/* the original final PCs patchAddTask replaced, one per ROM address; a slot, once
+ * filled, keeps its address (ROM code is never unloaded). Slot n's routine is
+ * SysExitStubs[n], functions68k.s. */
+APTR  SysExitPC[SYSEXIT_SLOTS];
 
 /*
  * Q10: SET WHILE GortInt SERVES THE MESSAGE QUEUE. ZenInt, the vertical-blank
@@ -454,17 +457,17 @@ void commonRemTask(__reg("a1") struct Task* myTask, __reg("d0") ULONG flag, __re
 /*
  * P2 (REVIEW-LIB.md, 10 Nov 2026): THE CLEANUP OF SysExitCode.
  *
- * patchAddTask gives every process whose own final PC lies in ROM (a zero high
- * byte) the routine SysExitCode, in functions68k.s, so that the process's PPC
- * mirror is removed before the original runs. dos's exit routine takes the
- * process's return code in d0 and expects the stack as the process's last rts
- * left it. This used to be one C function: it set d0 to 0 for commonRemTask,
- * which left d0 as it liked (still 0, unless a mirror was freed), and entered
- * the original with jsr, which put a return address and three saved registers
- * (16 bytes) on the stack. Now SysExitCode saves d0-a6, calls this routine,
- * restores d0-a6 and enters the original by push and rts, as 17.13b's
- * ExitCode2 does (powerpc.s:3106-3111). WarpOS has no counterpart: its AddTask
- * patch only supplies a termination routine for a NULL final PC
+ * patchAddTask gives every process whose own final PC lies in the Kickstart
+ * ROM ($F80000-$FFFFFF) one of the routines SysExitStubs, in functions68k.s, so
+ * that the process's PPC mirror is removed before the original runs. dos's exit
+ * routine takes the process's return code in d0 and expects the stack as the
+ * process's last rts left it. This used to be one C function: it set d0 to 0
+ * for commonRemTask, which left d0 as it liked (still 0, unless a mirror was
+ * freed), and entered the original with jsr, which put a return address and
+ * three saved registers (16 bytes) on the stack. Now each routine saves d0-a6,
+ * calls this routine, restores d0-a6 and enters the original by push and rts,
+ * as 17.13b's ExitCode2 does (powerpc.s:3106-3111). WarpOS has no counterpart:
+ * its AddTask patch only supplies a termination routine for a NULL final PC
  * (powerpc.s:4996-5012). tests/patches68k.c.
  */
 PATCH68K void SysExitHelper(void)
@@ -491,6 +494,29 @@ PATCH68K void patchRemTask(__reg("a1") struct Task* myTask, __reg("a6") struct E
 
 /********************************************************************************************/
 
+/*
+ * SysExit (13 Dec 2026, the user: "Fix it for 17.17 with the ROM check"). Two
+ * faults of 17.13b's AddTask patch (StartCode, powerpc.s:3156-3171), carried
+ * over until now:
+ *
+ *  - it took a zero high byte for ROM, but that is every address below 16 MB:
+ *    chip RAM, Zorro II memory and $C00000 memory too, so a routine of a
+ *    program's own there was caught as well. Now only $F80000-$FFFFFF, the
+ *    Kickstart ROM. An address outside it keeps its own final PC, as before
+ *    for 16 MB and up;
+ *  - it kept the original in one variable (RemSysTask, powerpc.s:4548), which
+ *    every caught AddTask overwrote: a process ended in the final PC of the
+ *    last process added, whatever its own was, and in freed memory if that
+ *    one's program was gone. Now each different ROM address gets a slot and its
+ *    own routine (SysExitStubs[n] enters SysExitPC[n]); a slot is filled once,
+ *    under Forbid, and never changes. If all SYSEXIT_SLOTS hold other
+ *    addresses, the process keeps its own final PC.
+ *
+ * 17.13b: DIVERGES (both). tests/patches68k.c, P2.4 and P2.5.
+ */
+#define ROM_START       0x00F80000UL
+#define ROM_END         0x00FFFFFFUL
+
 PATCH68K APTR patchAddTask(__reg("a1") struct Task* myTask, __reg("a2") APTR initialPC,
                   __reg("a3") APTR finalPC, __reg("a6") struct ExecBase* SysBase)
 {
@@ -503,12 +529,24 @@ PATCH68K APTR patchAddTask(__reg("a1") struct Task* myTask, __reg("a2") APTR ini
         {
             finalPC = (APTR)&patchRemTask;
         }
-        else
+        else if (((ULONG)finalPC >= ROM_START) && ((ULONG)finalPC <= ROM_END))
         {
-            if (!((ULONG)finalPC & 0xff000000))
+            ULONG slot;
+
+            Forbid();
+            for (slot = 0; slot < SYSEXIT_SLOTS; slot++)
             {
-                RemSysTask = finalPC;
-                finalPC = (APTR)&SysExitCode;
+                if ((!(SysExitPC[slot])) || (SysExitPC[slot] == finalPC))
+                {
+                    SysExitPC[slot] = finalPC;
+                    break;
+                }
+            }
+            Permit();
+
+            if (slot < SYSEXIT_SLOTS)
+            {
+                finalPC = SysExitStubs[slot];
             }
         }
     }
@@ -767,7 +805,20 @@ BPTR myLoader(STRPTR name) // -1 = try normal 0 = fail
 
     if (myLock = Open(name, MODE_OLDFILE))
     {
-        
+        /*
+         * NIL: HAS NO HANDLER (24 Dec 2026, the user: "with argument nil, patches68k hangs
+         * after printing 4.4", then "go, nil"). Its file handle has no port in fh_Type (NDK
+         * 3.9 Examples/AsynchIO/asyncio.c:246, :466-467: "this takes care of NIL:"), and
+         * ExamineFH on it never comes back (the user's run of tests/patches68k, 24 Dec 2026).
+         * Such a file goes to dos's own loader.
+         * 17.13b: DIVERGES, it calls ExamineFH on any file it opened (powerpc.s:3361-3373).
+         */
+        if (!(((struct FileHandle*)((ULONG)myLock << 2))->fh_Type))
+        {
+            Close(myLock);
+            return -1;
+        }
+
         if (myFIB = (struct FileInfoBlock*)AllocDosObject(DOS_FIB, NULL))
         {
             if (ExamineFH(myLock, myFIB))

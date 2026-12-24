@@ -32,8 +32,8 @@ FUNC_CNT	SET	   FUNC_CNT-6  * Standard offset-6 bytes each
             include powerpc/powerpc.i
 
             XREF _ChangeStackRamLib, _Run68KCode, _myRunPPC, _MyCopy, _GetClock
-            XREF _SysExitHelper, _RemSysTask
-            XDEF _myCRunPPC, _SysExitCode
+            XREF _SysExitHelper, _SysExitPC
+            XDEF _myCRunPPC, _SysExitStubs
 
 ;********************************************************************************************
 
@@ -48,21 +48,49 @@ _GetClock   move.b $bfe701,2(a0)
 
 ;********************************************************************************************
 ;
-; The final PC of a process whose own lies in ROM (patchAddTask puts this routine there; the
-; original is kept in RemSysTask). dos's exit routine takes the process's return code in d0 and
-; expects the stack as the process's last rts left it, so every register is saved around the C
-; cleanup, which clobbers d0 and leaves its own frame on the stack, and the original is entered
-; by push and rts. This is 17.13b's ExitCode2 (powerpc.s:3106-3111); it was a C function that
-; called the original with jsr, so dos got d0 = 0 and 16 extra bytes (REVIEW-LIB.md P2).
+; The final PC of a process whose own lies in the Kickstart ROM: patchAddTask (support68k.c)
+; gives it routine n of the table below and keeps the original in SysExitPC[n], one slot per
+; different ROM address (17.13b kept one, RemSysTask, for every process). dos's exit routine
+; takes the process's return code in d0 and expects the stack as the process's last rts left
+; it, so every register is saved around the C cleanup, which clobbers d0 and leaves its own
+; frame on the stack, and the original is entered by push and rts. This is 17.13b's ExitCode2
+; (powerpc.s:3106-3111) once per slot; it was a C function that called the original with jsr,
+; so dos got d0 = 0 and 16 extra bytes (REVIEW-LIB.md P2). SYSEXIT_SLOTS (Internals68k.h)
+; must equal the number of SYSEXITSTUB lines.
 ;
 ;********************************************************************************************
 
-_SysExitCode
+SYSEXITSTUB MACRO
+_SysExitCode\1
             movem.l d0-a6,-(a7)
             jsr _SysExitHelper
             movem.l (a7)+,d0-a6
-            move.l _RemSysTask,-(a7)
+            move.l _SysExitPC+4*\1,-(a7)
             rts
+            ENDM
+
+            SYSEXITSTUB 0
+            SYSEXITSTUB 1
+            SYSEXITSTUB 2
+            SYSEXITSTUB 3
+            SYSEXITSTUB 4
+            SYSEXITSTUB 5
+            SYSEXITSTUB 6
+            SYSEXITSTUB 7
+            SYSEXITSTUB 8
+            SYSEXITSTUB 9
+            SYSEXITSTUB 10
+            SYSEXITSTUB 11
+            SYSEXITSTUB 12
+            SYSEXITSTUB 13
+            SYSEXITSTUB 14
+            SYSEXITSTUB 15
+
+_SysExitStubs
+            dc.l _SysExitCode0,_SysExitCode1,_SysExitCode2,_SysExitCode3
+            dc.l _SysExitCode4,_SysExitCode5,_SysExitCode6,_SysExitCode7
+            dc.l _SysExitCode8,_SysExitCode9,_SysExitCode10,_SysExitCode11
+            dc.l _SysExitCode12,_SysExitCode13,_SysExitCode14,_SysExitCode15
 
 ;********************************************************************************************
 

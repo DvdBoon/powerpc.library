@@ -481,6 +481,11 @@ Program loader and process exit:
   was, as in 17.13b. The AllocMem() patch is as in 17.13b again (it read
   address 0xFFFFFFFB for a task without a name, missed some task names, turned
   away MEMF_FAST alone and had lost the AmigaAMP case).
+- With exit routines at different ROM addresses, a process could end in the one
+  of the process started last. Each now ends in its own, and a routine in chip
+  RAM or other memory below 16 MB is no longer taken for ROM.
+- LoadSeg("NIL:") no longer waits forever: a file without a handler goes to
+  the normal AmigaOS loader.
 
 What has changed since 17.14:
 
