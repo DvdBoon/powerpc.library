@@ -432,7 +432,8 @@ struct PPCBase *mymakeLibrary(struct InternalConsts *myConsts, ULONG funPointer)
  * It cannot set PCI memory aside for a card. The init tool PPCInit (ppcinit/,
  * the last line of ENVARC:PCI-Configuration) gives it the size of the card's
  * memory window, and this library takes the address and the size it then holds
- * (AllocPCIMem). The MPC107 cards go this way, the Rapture and the Sonnet alike.
+ * (AllocPCIMem). The MPC107 cards (Rapture, Sonnet), the K1 and the M1s go this
+ * way. A Harrier does not yet: its memory has to be measured first.
  *
  * ic_pciType stays the BOARD (VENDOR_E3B or VENDOR_ELBOX), so what depends on
  * the board holds here too; ic_openPci says which library ic_PciBase is.
@@ -455,8 +456,9 @@ static ULONG openPciAttr(struct InternalConsts* myConsts, struct pci_dev* card, 
 }
 
 /*
- * With openpci.library open: sets the board (ic_pciType) and where PCI address 0
- * is for the 68k (ic_bridgeBase), and returns the PPC card. NULL after a message.
+ * With openpci.library open: sets the board (ic_pciType), the PPC card's kind
+ * (ic_deviceID) and where PCI address 0 is for the 68k (ic_bridgeBase), and
+ * returns the PPC card, the first of cardList that is there. NULL after a message.
  */
 static struct pci_dev* findOpenPci(struct InternalConsts* myConsts)
 {
@@ -479,21 +481,22 @@ static struct pci_dev* findOpenPci(struct InternalConsts* myConsts)
         return NULL;
     }
 
-    if (card = pci_find_device(VENDOR_MOTOROLA, DEVICE_MPC107, NULL))
-    {
-        myConsts->ic_bridgeBase = openPciAttr(myConsts, card, PRM_PCIToHostOffset);
-
-        D(("openpci.library: busses %08lx, MPC107 card at %08lx, PCI address 0 at %08lx\n", busses, card, myConsts->ic_bridgeBase));
-
-        return card;
-    }
-
     for (n = 0; cardList[n]; n++)
     {
-        if (pci_find_device(cardList[n] & 0xffff, cardList[n] >> 16, NULL))
+        if (card = pci_find_device(cardList[n] & 0xffff, cardList[n] >> 16, NULL))
         {
-            PrintCrtErr(myConsts, "This PPC card does not work with openpci.library yet");
-            return NULL;
+            if ((cardList[n] >> 16) == DEVICE_HARRIER)
+            {
+                PrintCrtErr(myConsts, "This PPC card does not work with openpci.library yet");
+                return NULL;
+            }
+
+            myConsts->ic_deviceID   = cardList[n] >> 16;
+            myConsts->ic_bridgeBase = openPciAttr(myConsts, card, PRM_PCIToHostOffset);
+
+            D(("openpci.library: busses %08lx, PPC card %08lx at %08lx, PCI address 0 at %08lx\n", busses, cardList[n], card, myConsts->ic_bridgeBase));
+
+            return card;
         }
     }
 
@@ -787,8 +790,7 @@ __entry struct PPCBase *LibInit(__reg("d0") struct PPCBase *ppcbase,
 
     if (openPciCard)
     {
-        deviceID              = DEVICE_MPC107;
-        myConsts->ic_deviceID = deviceID;
+        deviceID = myConsts->ic_deviceID;           //findOpenPci has set it
 
         if (!(findOpenPciGfx(myConsts)))
         {
@@ -796,7 +798,9 @@ __entry struct PPCBase *LibInit(__reg("d0") struct PPCBase *ppcbase,
             return NULL;
         }
 
-        devfuncnum    = (ULONG)openPciCard;
+        devfuncnum    = (ULONG)openPciCard;         //the card, whichever of the three a set-up reads
+        ppcdevice     = (struct PciDevice*)openPciCard;
+        pppcdevice    = (struct PCIBoard*)openPciCard;
         pcimemDMAnode = 0;
     }
     else
@@ -2134,6 +2138,19 @@ ULONG findRadeonMem(struct InternalConsts* myConsts, ULONG* usable)
         return 0;
     }
 
+    if (myConsts->ic_openPci)
+    {
+        struct Library* OpenPciBase = (struct Library*)myConsts->ic_PciBase;
+
+        for (i = 0; atiList[i]; i++)
+        {
+            if (board = (struct PCIBoard*)pci_find_device(VENDOR_ATI, atiList[i], NULL))
+            {
+                break;
+            }
+        }
+    }
+    else
     for (i = 0; atiList[i]; i++)
     {
         if (board = Prm_FindBoardTags(NULL, PRM_Vendor, VENDOR_ATI, PRM_Device, atiList[i], TAG_DONE))
@@ -2148,6 +2165,12 @@ ULONG findRadeonMem(struct InternalConsts* myConsts, ULONG* usable)
         return 0;
     }
 
+    if (myConsts->ic_openPci)
+    {
+        addr = openPciAttr(myConsts, (struct pci_dev*)board, PRM_MemoryAddr0);
+        size = openPciAttr(myConsts, (struct pci_dev*)board, PRM_MemorySize0);
+    }
+    else
     Prm_GetBoardAttrsTags(board, PRM_MemoryAddr0, (ULONG)&addr,
                                  PRM_MemorySize0, (ULONG)&size,
                                  TAG_DONE);
@@ -2472,6 +2495,43 @@ void resetKiller(struct InternalConsts* myConsts, ULONG configBase, ULONG ppcmem
     return;
 }
 
+/********************************************************************************************/
+
+/*
+ * THE K1 AND THE M1s THROUGH openpci.library (23 Dec 2026, the user: "Do the M1 and K1
+ * now", and "The init tool should reserve space which the powerpc.library picks up (in the
+ * 68k init)"). BAR 0 is the card's register block, which openpci.library sizes itself.
+ * BAR 1 is the window on the card's memory: PPCInit reserved it (64 MB for the K1 and the
+ * PCI M1, 128 MB for the PCIe M1). It is on Ignore in PCI-Configuration, so its address is
+ * written to the card here. Puts the register block's address in *configBase and returns
+ * the window's, both as the 68k sees them; 0 after a message.
+ * NO COUNTERPART in 17.13b (powerpc.s:150-226).
+ */
+static ULONG openPciKiller(struct InternalConsts* myConsts, ULONG card, ULONG size, ULONG* configBase)
+{
+    ULONG ppcmemBase;
+    UWORD command;
+
+    if (!(*configBase = openPciAttr(myConsts, (struct pci_dev*)card, PRM_MemoryAddr0)))
+    {
+        PrintCrtErr(myConsts, "The PPC card's registers have no PCI address.\nTake its BAR 0 off Ignore in ENVARC:PCI-Configuration");
+        return 0;
+    }
+
+    if (!(ppcmemBase = AllocPCIMem(myConsts, card, size, PCIBAR_1)))
+    {
+        PrintCrtErr(myConsts, "No PCI memory was set aside for the PPC card.\nPPCInit must be the last line of ENVARC:PCI-Configuration");
+        return 0;
+    }
+
+    WriteConfigLong(myConsts, card, PCI_OFFSET_BAR1, ppcmemBase - myConsts->ic_bridgeBase);
+
+    command = ReadConfigWord(myConsts, card, PCI_OFFSET_COMMAND) | MEMORYSPACE_ENABLE | BUSMASTER_ENABLE;
+    WriteConfigWord(myConsts, card, PCI_OFFSET_COMMAND, command);
+
+    return ppcmemBase;
+}
+
 /********************************************************************************************
 *
 *	Setting up the 2100 card
@@ -2508,6 +2568,14 @@ struct InitData* SetupPKiller(struct InternalConsts* myConsts, ULONG devfuncnum,
         TAG_DONE
     };
 
+    if (myConsts->ic_openPci)
+    {
+        if (!(ppcmemBase = openPciKiller(myConsts, devfuncnum, PCIMEM_128MB, &configBase)))
+        {
+            return NULL;                            //it has shown why
+        }
+    }
+    else
     Prm_GetBoardAttrsTagList(pppcdevice, (struct TagItem*)&cfgTags);
 
     offset       = myConsts->ic_bridgeBase;
@@ -2553,6 +2621,13 @@ struct InitData* SetupPKiller(struct InternalConsts* myConsts, ULONG devfuncnum,
     writememL(configBase, IMMR_PEX_EPIWTAR1, (swap32(0 | PEX_EPIWTAR_EN)));
     writememL(configBase, IMMR_PEX_BAR_SEL, (swap32(PEX_BAR_SEL_1)));
     writememL(configBase, IMMR_PEX_BAR_SIZEL, (swap32(PEX_BAR_SIZEL_128MB)));
+
+    if (myConsts->ic_openPci)
+    {
+        /* BAR 1 again, now its size is set: before that a bit of its address may have been
+         * masked (MPC8315ERM Table 14-90) */
+        WriteConfigLong(myConsts, devfuncnum, PCI_OFFSET_BAR1, ppcmemBase - offset);
+    }
 
     writememL(configBase, IMMR_PCIEXP1LAWAR, (LAWAR_EN | LAWAR_256MB));
     writememL(configBase, IMMR_PCIEXP1LAWBAR, startAddress);
@@ -2768,6 +2843,20 @@ struct InitData* SetupKiller(struct InternalConsts* myConsts, ULONG devfuncnum,
 
     WriteConfigWord(myConsts, devfuncnum, PCI_OFFSET_COMMAND, res);
 
+    if (myConsts->ic_openPci)
+    {
+        if (!(ppcmemBase = openPciKiller(myConsts, devfuncnum, barsize, &configBase)))
+        {
+            return FALSE;                           //it has shown why
+        }
+
+        /* the 512 MB of PCI space that hold the card's own window: on either board all of it */
+        offset       = myConsts->ic_bridgeBase;
+        ppcmBx       = ppcmemBase - offset;
+        vgamemBase   = ppcmBx & 0xE0000000;
+        startAddress = offset + vgamemBase + OFFSET_PCIMEM;
+    }
+    else
     if (myConsts->ic_pciType == VENDOR_ELBOX)
     {
         if (!(ppcmemBase = AllocPCIBAR(barsize, PCIBAR_1, ppcdevice)))
