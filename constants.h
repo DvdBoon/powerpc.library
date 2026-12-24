@@ -707,6 +707,7 @@
 #define PCFS_ITBAR0             0x14
 #define PCFS_ITBAR1             0x18
 #define PCFS_ITBAR2             0x1C
+#define PCFS_ITBAR3             0x20
 #define PCFS_MPAT               0x44
 #define PCFS_ITOFSZ0            0x48
 #define PCFS_ITAT0              0x4C
@@ -714,6 +715,8 @@
 #define PCFS_ITAT1              0x54
 #define PCFS_ITOFSZ2            0x58
 #define PCFS_ITAT2              0x5C
+#define PCFS_ITOFSZ3            0x60
+#define PCFS_ITAT3              0x64
 #define PCFS_MPAT_ENA           0x00000080
 #define PCFS_MPAT_GBL           0x00010000
 #define PCFS_ITAT_ENA           0x00000080

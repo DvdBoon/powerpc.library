@@ -3116,6 +3116,9 @@ struct InitData* SetupKiller(struct InternalConsts* myConsts, ULONG devfuncnum,
 *       128 MB       128, 64
 *        64 MB       64
 *
+*   Through openpci.library PPCInit chooses the pieces instead, up to three of them, and
+*   openpci.library the places (harrierReserved).
+*
 *   Before this, a bank that announced its size was mapped in that order without a test, 64 MB
 *   was not known at all, and a bank that announced nothing was tested only when it got 256 MB
 *   (17.15's code, which dropped 17.13b's ENV Harrier256MB and its wrap test of every size
@@ -3222,15 +3225,131 @@ static ULONG harrierPciCode(ULONG size)
     return PCIMEM_64MB;
 }
 
+/* A piece of PCI memory for the RAM. The pieces of a layout follow each other without a gap, the lowest first. */
+struct HarrierPiece
+{
+    ULONG hp_Base;
+    ULONG hp_Size;
+};
+
+#define HARRIER_PIECES  3               /* inbound windows 1 to 3; window 0 has the registers */
+#define HARRIER_SMALL   0x4000000       /* 64 MB, the smallest piece */
+#define HARRIER_LARGE   0x10000000      /* 256 MB, the largest one */
+
+/*
+ * THE SAME THROUGH openpci.library (24 Dec 2026, the user: "go, three windows"). PPCInit reserved the pieces, in
+ * BAR 2, BAR 4 and BAR 5, and openpci.library placed them, in any order. Taken is what follows each other without
+ * a gap and gives the most memory, bank bytes at the most; with the same size the layout of fewer pieces.
+ *
+ * On a FireStorm openpci.library hands out PCI addresses below 0x1FC00000 only (40.16, its code at 0x18cc), so a
+ * piece of 256 MB goes to PCI address 0 and nothing can go below it. Beside a 128 MB Radeon a 512 MB card got 256 MB
+ * there (the user, 24 Dec 2026), and gets 320 MB in pieces of 128, 128 and 64 MB. prometheus.library lets a piece
+ * reach the end of the 512 MB (PromLib, driver_2.c:2863-2869).
+ *
+ * BAR 5 is no register of the Harrier (programmer's guide, 3-22): it only keeps the addresses free.
+ * NO COUNTERPART in 17.13b, which has one window for the RAM (powerpc.s:1001-1084).
+ */
+static ULONG harrierReserved(struct InternalConsts* myConsts, struct pci_dev* card, ULONG bank,
+                             struct HarrierPiece* piece, ULONG* pieces)
+{
+    struct HarrierPiece found[HARRIER_PIECES];
+    ULONG bars[HARRIER_PIECES];
+    ULONG base, size, total, n, i, first;
+    ULONG count = 0;
+    ULONG best  = 0;
+    ULONG start = 0;
+
+    bars[0] = PCIBAR_2;
+    bars[1] = PCIBAR_4;
+    bars[2] = PCIBAR_5;
+
+    for (n = 0; n < HARRIER_PIECES; n++)
+    {
+        size = openPciAttr(myConsts, card, PRM_MemorySize0 + bars[n]);
+        base = openPciAttr(myConsts, card, PRM_MemoryAddr0 + bars[n]);
+
+        if ((!(base)) || (size < HARRIER_SMALL))
+        {
+            continue;
+        }
+
+        for (i = count; (i > 0) && (found[i - 1].hp_Base > base); i--)
+        {
+            found[i] = found[i - 1];
+        }
+        found[i].hp_Base = base;
+        found[i].hp_Size = size;
+        count++;
+    }
+
+    *pieces = 0;
+
+    for (first = 0; first < count; first++)
+    {
+        total = 0;
+
+        for (n = first; (n < count) && (total < bank); n++)
+        {
+            if ((n > first) && (found[n].hp_Base != found[n - 1].hp_Base + found[n - 1].hp_Size))
+            {
+                break;
+            }
+
+            /* a piece that is larger than the rest of the RAM is used in part, and is the last one */
+            size = found[n].hp_Size;
+            while ((size > HARRIER_LARGE) || (total + size > bank))
+            {
+                size >>= 1;
+            }
+            if (size < HARRIER_SMALL)
+            {
+                break;
+            }
+            total += size;
+
+            if (size < found[n].hp_Size)
+            {
+                n++;
+                break;
+            }
+        }
+
+        if ((total > best) || ((total) && (total == best) && (n - first <= *pieces)))
+        {
+            best    = total;
+            start   = first;
+            *pieces = n - first;
+        }
+    }
+
+    for (n = 0, total = best; n < *pieces; n++)
+    {
+        piece[n] = found[start + n];
+        if (piece[n].hp_Size > total)
+        {
+            piece[n].hp_Size = total;
+        }
+        total -= piece[n].hp_Size;
+    }
+
+    return best;
+}
+
 /*
  * The PCI memory for a PPC memory of bank bytes: the largest layout pci.library gives, in the order of the
  * table above. A main piece is taken for BAR 2; a second piece, for BAR 4, is kept only when it ends where
- * the main piece begins. Returns the layout's size (0 when not even 64 MB can be had), *base its first PCI
- * address and *pieces 1 or 2.
+ * the main piece begins. Returns the layout's size (0 when not even 64 MB can be had), its pieces from the
+ * lowest PCI address up, and in *pieces how many they are.
  */
-static ULONG harrierPciMemory(struct InternalConsts* myConsts, ULONG ppcdevice, ULONG bank, ULONG* base, ULONG* pieces)
+static ULONG harrierPciMemory(struct InternalConsts* myConsts, ULONG ppcdevice, ULONG bank,
+                              struct HarrierPiece* piece, ULONG* pieces)
 {
     ULONG mainSize, extraSize, mainBase, extraBase;
+
+    if (myConsts->ic_openPci)
+    {
+        return harrierReserved(myConsts, (struct pci_dev*)ppcdevice, bank, piece, pieces);
+    }
 
     for (mainSize = 0x10000000; mainSize >= 0x4000000; mainSize >>= 1)
     {
@@ -3252,14 +3371,18 @@ static ULONG harrierPciMemory(struct InternalConsts* myConsts, ULONG ppcdevice, 
             {
                 if ((extraBase + extraSize) == mainBase)
                 {
-                    *base = extraBase;
+                    piece[0].hp_Base = extraBase;
+                    piece[0].hp_Size = extraSize;
+                    piece[1].hp_Base = mainBase;
+                    piece[1].hp_Size = mainSize;
                     *pieces = 2;
                     return (mainSize + extraSize);
                 }
                 FreePCIMem(myConsts, ppcdevice, PCIBAR_4);
             }
         }
-        *base = mainBase;
+        piece[0].hp_Base = mainBase;
+        piece[0].hp_Size = mainSize;
         *pieces = 1;
         return mainSize;
     }
@@ -3267,93 +3390,58 @@ static ULONG harrierPciMemory(struct InternalConsts* myConsts, ULONG ppcdevice, 
 }
 
 /*
- * The inbound windows for a layout of the sizes above: window 1 from RAM offset 0 and, for the three layouts
- * of two pieces, window 2 above it with ITAT2 enabled. window2Was says that an earlier layout had window 2 on,
- * and it is switched off again when this one has a single piece.
+ * The inbound windows for a layout: one for each piece, from window 1 up, on the RAM from its first byte.
+ * windowsWere says how many an earlier layout had on, 0 for the first one; the ones that are left over are
+ * switched off.
  *
- * moved says that window 1 is already mapped and now goes to a smaller layout: its size is then written before
- * its address. ITBAR1's writable bits follow the size in force (Harrier programmer's guide, Table 3-24, PDF 238):
- * under 256 MB bit 27 is fixed at zero, so 0x08000000 written first became address 0, and the 128 MB window then
- * lay on top of a Voodoo at PCI address 0: a frozen Amiga on a cold boot of a 128 MB card (18 Nov 2026). The first
- * mapping keeps the address first: the size is still 4 KB there, and a size written first would open the window
- * at address 0. 17.15 has the same two orders (src_175/libinit.c:1894-1900 and :1978-1979); 17.13b stops with an
- * error instead of moving the window (powerpc.s:1183-1202).
+ * THE ORDER: 4 KB, the address, the size. A base address's writable bits follow the size in force (Harrier
+ * programmer's guide, Table 3-24, PDF 238). Under 256 MB bit 27 is fixed at zero, so 0x08000000 written first
+ * became address 0, and the 128 MB window then lay on top of a Voodoo at PCI address 0: a frozen Amiga on a cold
+ * boot of a 128 MB card (18 Nov 2026). At 4 KB every bit can be written. 17.13b maps its one window once, and
+ * stops with an error instead of moving it (powerpc.s:1183-1202).
+ *
+ * THE CARD ANSWERS TO NO PCI ADDRESS MEANWHILE. An address can only be written to a window that is on (3-64), so
+ * every window lies at PCI address 0 until it has its own, and on a FireStorm a graphics card can be there. PPCInit
+ * sets its temporary windows the same way. DIVERGES from 17.13b and 17.15, which leave the memory space on.
  */
-static ULONG harrierWindows(struct InternalConsts* myConsts, ULONG devfuncnum, ULONG offset, ULONG ppcmemBase,
-                            ULONG ppcmemSize, ULONG window2Was, ULONG moved)
+static void harrierWindows(struct InternalConsts* myConsts, ULONG devfuncnum, ULONG offset,
+                           struct HarrierPiece* piece, ULONG pieces, ULONG windowsWere)
 {
-    ULONG resl;
+    ULONG n, resl, size;
+    ULONG ram     = PPC_RAM_BASE;
+    UWORD command = ReadConfigWord(myConsts, devfuncnum, PCI_OFFSET_COMMAND);
 
-    if (!(moved))
+    WriteConfigWord(myConsts, devfuncnum, PCI_OFFSET_COMMAND, command & ~MEMORYSPACE_ENABLE);
+
+    for (n = 0; n < pieces; n++)
     {
-        WriteConfigLong(myConsts, devfuncnum, PCFS_ITBAR1, (ppcmemBase - offset));
+        size = PCFS_ITSZ_64MB;
+        if (piece[n].hp_Size == 0x10000000)
+        {
+            size = PCFS_ITSZ_256MB;
+        }
+        else if (piece[n].hp_Size == 0x8000000)
+        {
+            size = PCFS_ITSZ_128MB;
+        }
+
+        WriteConfigLong(myConsts, devfuncnum, PCFS_ITOFSZ1 + 8 * n, PCFS_ITSZ_4K);
+        resl = ReadConfigLong(myConsts, devfuncnum, PCFS_ITAT1 + 8 * n);
+        WriteConfigLong(myConsts, devfuncnum, PCFS_ITAT1 + 8 * n, resl | (PCFS_ITAT_GBL | PCFS_ITAT_ENA
+                       | PCFS_ITAT_WPE | PCFS_ITAT_RAE));
+        WriteConfigLong(myConsts, devfuncnum, PCFS_ITBAR1 + 4 * n, (piece[n].hp_Base - offset));
+        WriteConfigLong(myConsts, devfuncnum, PCFS_ITOFSZ1 + 8 * n, (ram | size));
+
+        ram += piece[n].hp_Size;
     }
 
-    switch (ppcmemSize)
+    for (; n < windowsWere; n++)
     {
-        case 0x10000000:
-        {
-            WriteConfigLong(myConsts, devfuncnum, PCFS_ITOFSZ1, (PPC_RAM_BASE | PCFS_ITSZ_256MB));
-            break;
-        }
-        case 0x8000000:
-        {
-            WriteConfigLong(myConsts, devfuncnum, PCFS_ITOFSZ1, (PPC_RAM_BASE | PCFS_ITSZ_128MB));
-            break;
-        }
-        case 0x4000000:
-        {
-            WriteConfigLong(myConsts, devfuncnum, PCFS_ITOFSZ1, (PPC_RAM_BASE | PCFS_ITSZ_64MB));
-            break;
-        }
-        case 0x18000000:
-        {
-            resl = ReadConfigLong(myConsts, devfuncnum, PCFS_ITAT2);
-            WriteConfigLong(myConsts, devfuncnum, PCFS_ITAT2, resl | (PCFS_ITAT_GBL | PCFS_ITAT_ENA
-                           | PCFS_ITAT_WPE | PCFS_ITAT_RAE));
-            WriteConfigLong(myConsts, devfuncnum, PCFS_ITOFSZ1, (PPC_RAM_BASE | PCFS_ITSZ_128MB));
-            WriteConfigLong(myConsts, devfuncnum, PCFS_ITOFSZ2, (PPC_RAM_BASE + 0x8000000 | PCFS_ITSZ_256MB));
-            WriteConfigLong(myConsts, devfuncnum, PCFS_ITBAR2, (ppcmemBase - offset) + 0x8000000);
-            break;
-        }
-        case 0x14000000:
-        {
-            resl = ReadConfigLong(myConsts, devfuncnum, PCFS_ITAT2);
-            WriteConfigLong(myConsts, devfuncnum, PCFS_ITAT2, resl | (PCFS_ITAT_GBL | PCFS_ITAT_ENA
-                           | PCFS_ITAT_WPE | PCFS_ITAT_RAE));
-            WriteConfigLong(myConsts, devfuncnum, PCFS_ITOFSZ1, (PPC_RAM_BASE | PCFS_ITSZ_64MB));
-            WriteConfigLong(myConsts, devfuncnum, PCFS_ITOFSZ2, ((PPC_RAM_BASE + 0x4000000) | PCFS_ITSZ_256MB));
-            WriteConfigLong(myConsts, devfuncnum, PCFS_ITBAR2, (ppcmemBase - offset) + 0x4000000);
-            break;
-        }
-        case 0xC000000:
-        {
-            resl = ReadConfigLong(myConsts, devfuncnum, PCFS_ITAT2);
-            WriteConfigLong(myConsts, devfuncnum, PCFS_ITAT2, resl | (PCFS_ITAT_GBL | PCFS_ITAT_ENA
-                           | PCFS_ITAT_WPE | PCFS_ITAT_RAE));
-            WriteConfigLong(myConsts, devfuncnum, PCFS_ITOFSZ1, (PPC_RAM_BASE | PCFS_ITSZ_64MB));
-            WriteConfigLong(myConsts, devfuncnum, PCFS_ITOFSZ2, ((PPC_RAM_BASE + 0x4000000) | PCFS_ITSZ_128MB));
-            WriteConfigLong(myConsts, devfuncnum, PCFS_ITBAR2, (ppcmemBase - offset) + 0x4000000);
-            break;
-        }
-        default:
-        {
-            PrintCrtErr(myConsts, "Could not allocate sufficient PCI memory");
-            return FALSE;
-        }
+        resl = ReadConfigLong(myConsts, devfuncnum, PCFS_ITAT1 + 8 * n);
+        WriteConfigLong(myConsts, devfuncnum, PCFS_ITAT1 + 8 * n, (resl & ~PCFS_ITAT_ENA));
     }
 
-    if (moved)
-    {
-        WriteConfigLong(myConsts, devfuncnum, PCFS_ITBAR1, (ppcmemBase - offset));
-    }
-
-    if ((window2Was) && ((ppcmemSize == 0x10000000) || (ppcmemSize == 0x8000000) || (ppcmemSize == 0x4000000)))
-    {
-        resl = ReadConfigLong(myConsts, devfuncnum, PCFS_ITAT2);
-        WriteConfigLong(myConsts, devfuncnum, PCFS_ITAT2, (resl & ~PCFS_ITAT_ENA));
-    }
-    return TRUE;
+    WriteConfigWord(myConsts, devfuncnum, PCI_OFFSET_COMMAND, command | MEMORYSPACE_ENABLE);
 }
 
 /*
@@ -3402,9 +3490,9 @@ static ULONG harrierMirror(struct InternalConsts* myConsts, ULONG base, ULONG si
 /*
  * A HARRIER THROUGH openpci.library (24 Dec 2026, the user: "yes, do the Harrier now", and
  * "so ppcinit reserves and powerpc.library takes those addresses and reservations"). PPCInit
- * reserved all five: BAR 0 (4 KB) for the message registers, BAR 1 (4 KB) for the Harrier's own
- * registers, BAR 3 (256 KB) for its interrupt controller, and BAR 2 and BAR 4 for the RAM, which
- * it measured first. harrierPciMemory gets those two from AllocPCIMem, as on the other paths.
+ * reserved them: BAR 0 (4 KB) for the message registers, BAR 1 (4 KB) for the Harrier's own
+ * registers, BAR 3 (256 KB) for its interrupt controller, and BAR 2 and, when they help, BAR 4 and
+ * BAR 5 for the RAM, which it measured first (harrierReserved).
  * The bus master bit is set here, because openpci.library switches on memory and I/O and
  * nothing else (40.16, its code at 0x2ec2).
  * NO COUNTERPART in 17.13b (powerpc.s:150-226).
@@ -3505,7 +3593,8 @@ struct InitData* SetupHarrier(struct InternalConsts* myConsts, ULONG devfuncnum,
 
     UWORD resw = (ReadConfigWord(myConsts, devfuncnum, PCI_OFFSET_COMMAND));
 
-    WriteConfigWord(myConsts, devfuncnum, PCI_OFFSET_COMMAND, resw | MEMORYSPACE_ENABLE);
+    /* off until the message registers and window 0 have their addresses, see harrierWindows */
+    WriteConfigWord(myConsts, devfuncnum, PCI_OFFSET_COMMAND, resw & ~MEMORYSPACE_ENABLE);
 
     ULONG resl = ReadConfigLong(myConsts, devfuncnum, PCFS_MPAT);
 
@@ -3518,15 +3607,11 @@ struct InitData* SetupHarrier(struct InternalConsts* myConsts, ULONG devfuncnum,
 
     WriteConfigLong(myConsts, devfuncnum, PCFS_ITAT0, resl | (PCFS_ITAT_GBL | PCFS_ITAT_ENA));
 
-    resl = ReadConfigLong(myConsts, devfuncnum, PCFS_ITAT1);
-
-    WriteConfigLong(myConsts, devfuncnum, PCFS_ITAT1, resl | (PCFS_ITAT_GBL | PCFS_ITAT_ENA
-                           | PCFS_ITAT_WPE | PCFS_ITAT_RAE));
-
     WriteConfigLong(myConsts, devfuncnum, PCFS_ITBAR0, (configBase - offset)); //debugdebug
 
     WriteConfigLong(myConsts, devfuncnum, PCFS_ITOFSZ0, (PPC_XCSR_BASE | PCFS_ITSZ_4K));
 
+    WriteConfigWord(myConsts, devfuncnum, PCI_OFFSET_COMMAND, resw | MEMORYSPACE_ENABLE);
 
     writememL(configBase, XCSR_MBAR, (mpicBase | XCSR_MBAR_ENA));
 
@@ -3541,7 +3626,8 @@ struct InitData* SetupHarrier(struct InternalConsts* myConsts, ULONG devfuncnum,
     ULONG cpuStat    = readmemL(configBase, XCSR_BXCS);
     ULONG ppcmemSize = 0;
     ULONG pieces     = 0;
-    ULONG window2On  = 0;
+    ULONG windowsOn  = 0;
+    struct HarrierPiece piece[HARRIER_PIECES];
     ULONG unset      = (sizeCode == 0);
     ULONG bankMB     = 256;
     ULONG width      = 8;
@@ -3571,11 +3657,12 @@ struct InitData* SetupHarrier(struct InternalConsts* myConsts, ULONG devfuncnum,
         width = harrierBankWidth(sizeCode);
     }
 
-    if (!(ppcmemSize = harrierPciMemory(myConsts, (ULONG)ppcdevice, (bankMB << 20), &ppcmemBase, &pieces)))
+    if (!(ppcmemSize = harrierPciMemory(myConsts, (ULONG)ppcdevice, (bankMB << 20), piece, &pieces)))
     {
         PrintCrtErr(myConsts, "Could not allocate sufficient PCI memory");
         return FALSE;
     }
+    ppcmemBase = piece[0].hp_Base;
 
     if (unset)
     {
@@ -3591,11 +3678,8 @@ struct InitData* SetupHarrier(struct InternalConsts* myConsts, ULONG devfuncnum,
 
     writememL(configBase, XCSR_SDBAA, (valueSDBAA | XCSR_SDBA_ENA));
 
-    if (!(harrierWindows(myConsts, devfuncnum, offset, ppcmemBase, ppcmemSize, 0, FALSE)))
-    {
-        return FALSE;
-    }
-    window2On = (pieces == 2);
+    harrierWindows(myConsts, devfuncnum, offset, piece, pieces, 0);
+    windowsOn = pieces;
 
     ULONG valueSDGC = readmemL(configBase, XCSR_SDGC);
     writememL(configBase, XCSR_SDGC, valueSDGC | XCSR_SDGC_ENRV_ENA);
@@ -3658,7 +3742,7 @@ struct InitData* SetupHarrier(struct InternalConsts* myConsts, ULONG devfuncnum,
     {
         D(("PPC memory mirrors at %08lx\n", mirrorAt));
 
-        if (pieces == 2)
+        if (pieces > 1)
         {
             FreePCIMem(myConsts, (ULONG)ppcdevice, PCIBAR_4);
         }
@@ -3670,19 +3754,17 @@ struct InitData* SetupHarrier(struct InternalConsts* myConsts, ULONG devfuncnum,
             valueSDBAA = (valueSDBAA & ~XCSR_SDBA_SIZE) | (code << 16);
         }
 
-        if (!(ppcmemSize = harrierPciMemory(myConsts, (ULONG)ppcdevice, mirrorAt, &ppcmemBase, &pieces)))
+        if (!(ppcmemSize = harrierPciMemory(myConsts, (ULONG)ppcdevice, mirrorAt, piece, &pieces)))
         {
             PrintCrtErr(myConsts, "Could not allocate sufficient PCI memory");
             return FALSE;
         }
+        ppcmemBase = piece[0].hp_Base;
 
         writememL(configBase, XCSR_SDBAA, (valueSDBAA | XCSR_SDBA_ENA));
 
-        if (!(harrierWindows(myConsts, devfuncnum, offset, ppcmemBase, ppcmemSize, window2On, TRUE)))
-        {
-            return FALSE;
-        }
-        window2On = (pieces == 2);
+        harrierWindows(myConsts, devfuncnum, offset, piece, pieces, windowsOn);
+        windowsOn = pieces;
     }
 
     if (myConsts->ic_pciType == VENDOR_E3B)

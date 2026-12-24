@@ -220,6 +220,12 @@ What has changed since 17.16:
   measures a Harrier's memory and sets aside as much of it as fits beside the
   other cards. A 512 MB Harrier can need "SetPri Device 1057:480b Pri 1" above
   PPCInit: beside a 128 MB Radeon that gives 320 MB instead of 256 MB.
+  This library needs PPCInit 1.4 to get the most out of a 512 MB Harrier: it
+  can use three pieces of PCI memory for the card now, was two. On a FireStorm,
+  beside a 128 MB Radeon, that is 320 MB instead of 256 MB (tested).
+- Harrier: the card stays off the PCI bus while its memory windows are set, so
+  that none of them lies on another card for a moment (tested with
+  openpci.library and prometheus.library, NOT with pci.library).
 - A1200 with a Mediator 1200 TX, only through openpci.library (NOT tested yet).
   Leave VirtualMapping on in ENVARC:PCI-Configuration and give the PPC card no
   SetPri line there: the graphics card can then end up without an address.
