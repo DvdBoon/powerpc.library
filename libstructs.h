@@ -130,6 +130,7 @@ UWORD                   ic_pciType;
 UWORD                   ic_ErrShown;    /* L2: PrintCrtErr has shown its requester and run CleanUp */
 ULONG                   ic_bridgeBase;  /* FireStorm: the Amiga address of PCI address 0 (libinit.c) */
 ULONG                   ic_gfx2Config;  /* FireStorm, a Voodoo mapped: a Radeon's BAR2, 0 for none (libinit.c) */
+ULONG                   ic_openPci;     /* 1: ic_PciBase is openpci.library; ic_pciType is the board as ever (libinit.c) */
 };
 
 struct InitData {

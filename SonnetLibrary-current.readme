@@ -35,6 +35,7 @@ What is needed:
   latest firmware fix. Xilinx based cards are not working.
 - pci.library version 13.8 or higher from Elbox (does not support PCIe cards).
 - prometheus.library version 4.5 or higher (17.14+).
+- openpci.library version 40 or higher (17.17+, MPC107 cards only).
 - AHI for sound. AHI 4.18 recommended.
  
 What does it do:
@@ -194,6 +195,11 @@ What has changed since 17.16:
   set-ups also use the board's base (tested on a Harrier and an MPC107 card).
 - FireStorm with a Voodoo and a Radeon: PPC programs can reach the Radeon's
   registers (a Warp3D driver for the Radeon no longer crashes in ramlib_PPC).
+- openpci.library is tried before prometheus.library and pci.library. So far
+  for the MPC107 cards only (tested on a Rapture behind a Mediator); any other
+  PPC card then stops with a message. It needs PPCInit in LIBS:PCI/ and as the
+  last line of ENVARC:PCI-Configuration, where the card's BAR 0 stays on Ignore
+  and its BAR 1 does not.
 
 What has changed since 17.15:
 

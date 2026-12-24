@@ -29,6 +29,7 @@
 #include <proto/mediatorpci.h>
 #include <proto/expansion.h>
 #include <proto/prometheus.h>
+#include <proto/openpci.h>
 
 #include <exec/resident.h>
 #include <exec/libraries.h>
@@ -412,6 +413,163 @@ struct PPCBase *mymakeLibrary(struct InternalConsts *myConsts, ULONG funPointer)
 
 /********************************************************************************************
 *
+*	openpci.library: the board, the PPC card and the graphics card through it.
+*
+*********************************************************************************************/
+
+/*
+ * OPENPCI FIRST (23 Dec 2026, the user: "first do openlibrary openpci.library.
+ * if that fails, fall back to the findconfigdev", and "the openpci.library is a
+ * third path which is put before the prometheus.library and pci.library
+ * paths"). Those two paths are untouched: this one is a block of its own in
+ * front of them, at every place where they part.
+ *
+ * NO FindConfigDev HERE, and nothing falls back once openpci.library is open.
+ * It takes the ConfigDevs of the Mediator and the FireStorm off the system's
+ * list (40.16, its code at 0xce8) and puts its own there (openpci.doc, PCI TO
+ * EXPANSION MAPPING), so the other two paths no longer find a board.
+ *
+ * It cannot set PCI memory aside for a card. The init tool PPCInit (ppcinit/,
+ * the last line of ENVARC:PCI-Configuration) gives it the size of the card's
+ * memory window, and this library takes the address and the size it then holds
+ * (AllocPCIMem). The MPC107 cards go this way, the Rapture and the Sonnet alike.
+ *
+ * ic_pciType stays the BOARD (VENDOR_E3B or VENDOR_ELBOX), so what depends on
+ * the board holds here too; ic_openPci says which library ic_PciBase is.
+ * NO COUNTERPART in 17.13b, which opens only pci.library (powerpc.s:150-226).
+ */
+static ULONG openPciAttr(struct InternalConsts* myConsts, struct pci_dev* card, ULONG tag)
+{
+    struct Library* OpenPciBase = (struct Library*)myConsts->ic_PciBase;
+    ULONG value = 0;
+    struct TagItem attrTags[2];
+
+    attrTags[0].ti_Tag  = tag;
+    attrTags[0].ti_Data = (ULONG)&value;
+    attrTags[1].ti_Tag  = TAG_DONE;
+    attrTags[1].ti_Data = 0;
+
+    GetBoardAttrsA(card, attrTags);
+
+    return value;
+}
+
+/*
+ * With openpci.library open: sets the board (ic_pciType) and where PCI address 0
+ * is for the 68k (ic_bridgeBase), and returns the PPC card. NULL after a message.
+ */
+static struct pci_dev* findOpenPci(struct InternalConsts* myConsts)
+{
+    struct Library* OpenPciBase = (struct Library*)myConsts->ic_PciBase;
+    struct pci_dev* card;
+    ULONG busses = pci_bus();
+    ULONG n;
+
+    if (busses & PrometheusBus)
+    {
+        myConsts->ic_pciType = VENDOR_E3B;
+    }
+    else if (busses & MediatorZ4Bus)
+    {
+        myConsts->ic_pciType = VENDOR_ELBOX;
+    }
+    else
+    {
+        PrintCrtErr(myConsts, "Could not find a supported PCI bridge");
+        return NULL;
+    }
+
+    if (card = pci_find_device(VENDOR_MOTOROLA, DEVICE_MPC107, NULL))
+    {
+        myConsts->ic_bridgeBase = openPciAttr(myConsts, card, PRM_PCIToHostOffset);
+
+        D(("openpci.library: busses %08lx, MPC107 card at %08lx, PCI address 0 at %08lx\n", busses, card, myConsts->ic_bridgeBase));
+
+        return card;
+    }
+
+    for (n = 0; cardList[n]; n++)
+    {
+        if (pci_find_device(cardList[n] & 0xffff, cardList[n] >> 16, NULL))
+        {
+            PrintCrtErr(myConsts, "This PPC card does not work with openpci.library yet");
+            return NULL;
+        }
+    }
+
+    PrintCrtErr(myConsts, "No supported PPC PCI bridge detected");
+    return NULL;
+}
+
+/*
+ * The graphics card, in the order and with the BARs of LibInit's two branches:
+ * a Voodoo (memory BAR1, registers BAR0) with the registers of a Radeon next to
+ * it, else a Radeon (memory BAR0, registers BAR2), else a Permedia2.
+ */
+static BOOL findOpenPciGfx(struct InternalConsts* myConsts)
+{
+    struct Library* OpenPciBase = (struct Library*)myConsts->ic_PciBase;
+    struct pci_dev* gfx;
+    struct pci_dev* radeon = NULL;
+    ULONG n;
+
+    for (n = 0; atiList[n]; n++)
+    {
+        if (radeon = pci_find_device(VENDOR_ATI, atiList[n], NULL))
+        {
+            break;
+        }
+    }
+
+    myConsts->ic_gfxSubType = DEVICE_VOODOO45;
+
+    if (!(gfx = pci_find_device(VENDOR_3DFX, DEVICE_VOODOO45, NULL)))
+    {
+        myConsts->ic_gfxSubType = DEVICE_VOODOO3;
+
+        if (!(gfx = pci_find_device(VENDOR_3DFX, DEVICE_VOODOO3, NULL)))
+        {
+            gfx = pci_find_device(VENDOR_3DFX, DEVICE_VBANSHEE, NULL);
+        }
+    }
+
+    if (gfx)
+    {
+        myConsts->ic_gfxType   = VENDOR_3DFX;
+        myConsts->ic_gfxMem    = openPciAttr(myConsts, gfx, PRM_MemoryAddr1);
+        myConsts->ic_gfxSize   = openPciAttr(myConsts, gfx, PRM_MemorySize1);
+        myConsts->ic_gfxConfig = openPciAttr(myConsts, gfx, PRM_MemoryAddr0);
+
+        if (radeon)
+        {
+            myConsts->ic_gfx2Config = openPciAttr(myConsts, radeon, PRM_MemoryAddr2);
+        }
+    }
+    else if (gfx = radeon)
+    {
+        myConsts->ic_gfxType    = VENDOR_ATI;
+        myConsts->ic_gfxSubType = 0;
+        myConsts->ic_gfxMem     = openPciAttr(myConsts, gfx, PRM_MemoryAddr0);
+        myConsts->ic_gfxSize    = openPciAttr(myConsts, gfx, PRM_MemorySize0);
+        myConsts->ic_gfxConfig  = openPciAttr(myConsts, gfx, PRM_MemoryAddr2);
+    }
+    else if (gfx = pci_find_device(VENDOR_TI, DEVICE_PERMEDIA2, NULL))
+    {
+        myConsts->ic_gfxType    = VENDOR_TI;
+        myConsts->ic_gfxSubType = 0;
+        myConsts->ic_gfxMem     = openPciAttr(myConsts, gfx, PRM_MemoryAddr1);
+        myConsts->ic_gfxSize    = openPciAttr(myConsts, gfx, PRM_MemorySize1);
+        myConsts->ic_gfxConfig  = openPciAttr(myConsts, gfx, PRM_MemoryAddr0);
+    }
+
+    D(("openpci.library: graphics card type %04lx, memory %08lx size %08lx, registers %08lx, second card's registers %08lx\n",
+       (ULONG)myConsts->ic_gfxType, myConsts->ic_gfxMem, myConsts->ic_gfxSize, myConsts->ic_gfxConfig, myConsts->ic_gfx2Config));
+
+    return (BOOL)((myConsts->ic_gfxMem) ? TRUE : FALSE);
+}
+
+/********************************************************************************************
+*
 *	the libinit routine. Called when the library is opened.
 *
 *********************************************************************************************/
@@ -433,6 +591,7 @@ __entry struct PPCBase *LibInit(__reg("d0") struct PPCBase *ppcbase,
     struct PciDevice *gfxdevice = NULL;
     struct PCIBoard *pppcdevice = NULL;
     struct PCIBoard *pgfxdevice = NULL;
+    struct pci_dev *openPciCard = NULL;
     struct MemHeader *pcimemDMAnode;
     ULONG cardNumber = 0;
     BYTE memPrio;
@@ -498,6 +657,18 @@ __entry struct PPCBase *LibInit(__reg("d0") struct PPCBase *ppcbase,
 
     myConsts->ic_ExpansionBase = ExpansionBase;
 
+    /* OPENPCI FIRST (above LibInit): the third path. The other two start at the else. */
+    if (myConsts->ic_PciBase = (struct PciBase*)OpenLibrary("openpci.library",VERPCIO))
+    {
+        myConsts->ic_openPci = 1;
+
+        if (!(openPciCard = findOpenPci(myConsts)))
+        {
+            return NULL;                            //it has shown why
+        }
+    }
+    else
+
     /*
      * PROMETHEUS FIRST. The user, 3 Nov 2026: "prometheus.library is tested
      * first for existence before pci.library". If prometheus.library opens
@@ -520,6 +691,12 @@ __entry struct PPCBase *LibInit(__reg("d0") struct PPCBase *ppcbase,
         }
     }
 
+    if (openPciCard)
+    {
+        offset = myConsts->ic_bridgeBase;
+    }
+
+    else
     if (cd)
     {
         myConsts->ic_pciType = VENDOR_E3B;
@@ -608,6 +785,21 @@ __entry struct PPCBase *LibInit(__reg("d0") struct PPCBase *ppcbase,
     myConsts->ic_sizeBAT = 0;
     myConsts->ic_gfx2Config = 0;     /* radeonbar2: set on a FireStorm with a Voodoo and a Radeon */
 
+    if (openPciCard)
+    {
+        deviceID              = DEVICE_MPC107;
+        myConsts->ic_deviceID = deviceID;
+
+        if (!(findOpenPciGfx(myConsts)))
+        {
+            PrintCrtErr(myConsts, "No supported VGA card detected");
+            return NULL;
+        }
+
+        devfuncnum    = (ULONG)openPciCard;
+        pcimemDMAnode = 0;
+    }
+    else
     if (myConsts->ic_pciType == VENDOR_ELBOX)
     {
         for (i=0; i<MAX_PCI_SLOTS; i++)
@@ -1395,6 +1587,24 @@ __entry struct PPCBase *LibInit(__reg("d0") struct PPCBase *ppcbase,
     myInt->is_Node.ln_Type = NT_INTERRUPT;
 
 
+    if (openPciCard)
+    {
+        struct Library* OpenPciBase = (struct Library*)myConsts->ic_PciBase;
+        struct TagItem ownerTags[] =
+        {
+            PRM_BoardOwner, (ULONG)PowerPCBase,
+            TAG_DONE
+        };
+
+        if (!(pci_add_intserver(myInt, openPciCard)))
+        {
+            PrintCrtErr(myConsts, "openpci.library has no interrupt for the PPC card");
+            return NULL;
+        }
+
+        SetBoardAttrsA(openPciCard, (struct TagItem*)&ownerTags);
+    }
+    else
     if (myConsts->ic_pciType == VENDOR_ELBOX)
     {
         AddInterrupt(ppcdevice, myInt);
@@ -1547,6 +1757,15 @@ __entry struct PPCBase *LibInit(__reg("d0") struct PPCBase *ppcbase,
         case DEVICE_MPC107:
         {
             /* the wait for zp_DECCounter is bounded above, before the Exec patches (L6) */
+            if (openPciCard)
+            {
+                /* no ConfigDev here: the 512 MB that hold the card's own memory window */
+                ULONG pciWindow = (openPciAttr(myConsts, openPciCard, PRM_MemoryAddr0) - offset) & 0xE0000000;
+                pciWindow = (swap32(pciWindow | MPC107_TWR_512MB)) & -2;
+                writememL(myBase->pp_BridgeMsgs, MPC107_OTWR, pciWindow);
+                writememL(myBase->pp_BridgeMsgs, MPC107_OMBAR, pciWindow + ((OFFSET_PCIMEM + offset) >> 24));
+                break;
+            }
             ULONG otwrValue = (swap32(((ULONG)(cd->cd_BoardAddr) - offset) | MPC107_TWR_512MB)) & -2;
             writememL(myBase->pp_BridgeMsgs, MPC107_OTWR, otwrValue);
             writememL(myBase->pp_BridgeMsgs, MPC107_OMBAR, otwrValue + ((OFFSET_PCIMEM + offset) >> 24));
@@ -2016,6 +2235,12 @@ ULONG findRadeonMem(struct InternalConsts* myConsts, ULONG* usable)
 
 void WriteConfigLong(struct InternalConsts* myConsts, ULONG devfuncnum, UBYTE offset, ULONG value)
 {
+    if (myConsts->ic_openPci)
+    {
+        struct Library* OpenPciBase = (struct Library*)myConsts->ic_PciBase;
+        pci_write_config_long(offset, value, (struct pci_dev*)devfuncnum);
+    }
+    else
     if (myConsts->ic_pciType == VENDOR_ELBOX)
     {
         struct PciBase* MediatorPCIBase = myConsts->ic_PciBase;
@@ -2032,6 +2257,12 @@ void WriteConfigLong(struct InternalConsts* myConsts, ULONG devfuncnum, UBYTE of
 
 void WriteConfigWord(struct InternalConsts* myConsts, ULONG devfuncnum, UBYTE offset, UWORD value)
 {
+    if (myConsts->ic_openPci)
+    {
+        struct Library* OpenPciBase = (struct Library*)myConsts->ic_PciBase;
+        pci_write_config_word(offset, value, (struct pci_dev*)devfuncnum);
+    }
+    else
     if (myConsts->ic_pciType == VENDOR_ELBOX)
     {
         struct PciBase* MediatorPCIBase = myConsts->ic_PciBase;
@@ -2048,6 +2279,12 @@ void WriteConfigWord(struct InternalConsts* myConsts, ULONG devfuncnum, UBYTE of
 
 void WriteConfigByte(struct InternalConsts* myConsts, ULONG devfuncnum, UBYTE offset, UBYTE value)
 {
+    if (myConsts->ic_openPci)
+    {
+        struct Library* OpenPciBase = (struct Library*)myConsts->ic_PciBase;
+        pci_write_config_byte(offset, value, (struct pci_dev*)devfuncnum);
+    }
+    else
     if (myConsts->ic_pciType == VENDOR_ELBOX)
     {
         struct PciBase* MediatorPCIBase = myConsts->ic_PciBase;
@@ -2065,6 +2302,12 @@ void WriteConfigByte(struct InternalConsts* myConsts, ULONG devfuncnum, UBYTE of
 ULONG ReadConfigLong(struct InternalConsts* myConsts, ULONG devfuncnum, UBYTE offset)
 {
     ULONG result;
+    if (myConsts->ic_openPci)
+    {
+        struct Library* OpenPciBase = (struct Library*)myConsts->ic_PciBase;
+        result = pci_read_config_long(offset, (struct pci_dev*)devfuncnum);
+    }
+    else
     if (myConsts->ic_pciType == VENDOR_ELBOX)
     {
         struct PciBase* MediatorPCIBase = myConsts->ic_PciBase;
@@ -2082,6 +2325,12 @@ ULONG ReadConfigLong(struct InternalConsts* myConsts, ULONG devfuncnum, UBYTE of
 UWORD ReadConfigWord(struct InternalConsts* myConsts, ULONG devfuncnum, UBYTE offset)
 {
     UWORD result;
+    if (myConsts->ic_openPci)
+    {
+        struct Library* OpenPciBase = (struct Library*)myConsts->ic_PciBase;
+        result = pci_read_config_word(offset, (struct pci_dev*)devfuncnum);
+    }
+    else
     if (myConsts->ic_pciType == VENDOR_ELBOX)
     {
         struct PciBase* MediatorPCIBase = myConsts->ic_PciBase;
@@ -2099,6 +2348,12 @@ UWORD ReadConfigWord(struct InternalConsts* myConsts, ULONG devfuncnum, UBYTE of
 UBYTE ReadConfigByte(struct InternalConsts* myConsts, ULONG devfuncnum, UBYTE offset)
 {
     UBYTE result;
+    if (myConsts->ic_openPci)
+    {
+        struct Library* OpenPciBase = (struct Library*)myConsts->ic_PciBase;
+        result = pci_read_config_byte(offset, (struct pci_dev*)devfuncnum);
+    }
+    else
     if (myConsts->ic_pciType == VENDOR_ELBOX)
     {
         struct PciBase* MediatorPCIBase = myConsts->ic_PciBase;
@@ -2118,6 +2373,22 @@ UBYTE ReadConfigByte(struct InternalConsts* myConsts, ULONG devfuncnum, UBYTE of
 ULONG AllocPCIMem(struct InternalConsts* myConsts, ULONG ppcdevice, ULONG size, ULONG bar)
 {
     ULONG result;
+    if (myConsts->ic_openPci)
+    {
+        /*
+         * PPCInit has set the window aside and openpci.library has given it
+         * its address (OPENPCI FIRST, above LibInit). It is taken when it is
+         * at least as large as what is asked for.
+         */
+        struct pci_dev* card = (struct pci_dev*)ppcdevice;
+        size   = -(swap32(size));
+        result = 0;
+        if (openPciAttr(myConsts, card, PRM_MemorySize0 + bar) >= size)
+        {
+            result = openPciAttr(myConsts, card, PRM_MemoryAddr0 + bar);
+        }
+    }
+    else
     if (myConsts->ic_pciType == VENDOR_ELBOX)
     {
         struct PciBase* MediatorPCIBase = myConsts->ic_PciBase;
@@ -2134,6 +2405,11 @@ ULONG AllocPCIMem(struct InternalConsts* myConsts, ULONG ppcdevice, ULONG size, 
 
 void FreePCIMem(struct InternalConsts* myConsts, ULONG ppcdevice, ULONG bar)
 {
+    if (myConsts->ic_openPci)
+    {
+        /* nothing to give back: PPCInit set the window aside for good */
+    }
+    else
     if (myConsts->ic_pciType == VENDOR_ELBOX)
     {
         struct PciBase* MediatorPCIBase = myConsts->ic_PciBase;
@@ -3274,6 +3550,47 @@ struct InitData* SetupMPC107(struct InternalConsts* myConsts, ULONG devfuncnum,
 
     D(("Detected MPC107 based PPC PCI card\n"));
 
+    if (myConsts->ic_openPci)
+    {
+        struct pci_dev* card = (struct pci_dev*)devfuncnum;
+
+        ppcdevice = (struct PciDevice*)card;        /* AllocPCIMem's card */
+        EUMBAddr  = openPciAttr(myConsts, card, PRM_MemoryAddr1);
+        revision  = openPciAttr(myConsts, card, PRM_Revision);
+        offset    = myConsts->ic_bridgeBase;
+
+        if (!(EUMBAddr))
+        {
+            PrintCrtErr(myConsts, "The PPC card's registers have no PCI address.\nTake its BAR 1 off Ignore in ENVARC:PCI-Configuration");
+            return FALSE;
+        }
+
+        if (openPciAttr(myConsts, card, PRM_MemorySize0) < 0x4000000)
+        {
+            PrintCrtErr(myConsts, "No PCI memory was set aside for the PPC card.\nPPCInit must be the last line of ENVARC:PCI-Configuration");
+            return FALSE;
+        }
+
+        /*
+         * THE START-UP CODE'S PLACE. openpci.library has no "pcidma memory", so
+         * it goes into the graphics memory: with a Radeon 7 MB below the end of
+         * its BAR, on either board, as the FireStorm branch below has it; with
+         * another card behind a Mediator at 6 MB, as the Mediator branch.
+         */
+        if ((myConsts->ic_gfxType == VENDOR_ATI) || (myConsts->ic_pciType == VENDOR_E3B))
+        {
+            romMem = myConsts->ic_gfxMem + myConsts->ic_gfxSize - 0x700000;
+        }
+        else
+        {
+            romMem = myConsts->ic_gfxMem + 0x600000;
+        }
+
+        /* the card must answer to its BARs before the first write to its registers, below */
+        res = ReadConfigWord(myConsts, devfuncnum, PCI_OFFSET_COMMAND) | MEMORYSPACE_ENABLE;
+        WriteConfigWord(myConsts, devfuncnum, PCI_OFFSET_COMMAND, res);
+    }
+    else
     if (myConsts->ic_pciType == VENDOR_E3B)
     {
         devfuncnum = (ULONG)pppcdevice;
