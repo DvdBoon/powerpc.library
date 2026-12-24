@@ -204,7 +204,7 @@ What has changed since 17.16:
   of a Rapture or Sonnet and BAR 0 of a K1 or M1 must not be on Ignore. PPCInit
   measures a Harrier's memory and sets aside as much of it as fits beside the
   other cards. A 512 MB Harrier can need "SetPri Device 1057:480b Pri 1" above
-  PPCInit; LIBS:PCI/PPCInit.log then says so.
+  PPCInit: beside a 128 MB Radeon that gives 320 MB instead of 256 MB.
 
 What has changed since 17.15:
 
