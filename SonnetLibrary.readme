@@ -35,7 +35,7 @@ What is needed:
   Full support will need a further FirmWare fix.
 - pci.library version 13.8 or higher from Elbox (does not support PCIe cards).
 - prometheus.library version 4.5 or higher (17.14+).
-- openpci.library version 40 or higher (17.17+, not with a Harrier yet).
+- openpci.library version 40 or higher (17.17+).
 - AHI for sound. AHI 4.18 recommended.
  
 What does it do:
@@ -206,11 +206,15 @@ What has changed since 17.16:
 - FireStorm with a Voodoo and a Radeon: PPC programs can reach the Radeon's
   registers (a Warp3D driver for the Radeon no longer crashes in ramlib_PPC).
 - openpci.library is tried before prometheus.library and pci.library (tested on
-  a Rapture behind a Mediator; NOT tested on a Sonnet, K1 or M1). A Harrier then
-  stops with a message. It needs PPCInit in LIBS:PCI/ and as the last line of
-  ENVARC:PCI-Configuration. On Ignore there, as in the example file that comes
-  with openpci.library: Rapture and Sonnet BAR 0; K1 and PCI M1 BARs 1, 2 and
-  4; PCIe M1 BAR 1. The card's other BAR must not be on Ignore.
+  a Rapture and a Harrier behind a Mediator; NOT tested on a Sonnet, K1 or M1).
+  It needs PPCInit in LIBS:PCI/ and as the last line of
+  ENVARC:PCI-Configuration. The example file that comes with openpci.library
+  can stay as it is above that line. On Ignore there: Harrier BARs 0 to 4;
+  Rapture and Sonnet BAR 0; K1 and PCI M1 BARs 1, 2 and 4; PCIe M1 BAR 1. BAR 1
+  of a Rapture or Sonnet and BAR 0 of a K1 or M1 must not be on Ignore. PPCInit
+  measures a Harrier's memory and sets aside as much of it as fits beside the
+  other cards. A 512 MB Harrier can need "SetPri Device 1057:480b Pri 1" above
+  PPCInit; LIBS:PCI/PPCInit.log then says so.
 
 What has changed since 17.15:
 

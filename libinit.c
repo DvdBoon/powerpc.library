@@ -432,8 +432,9 @@ struct PPCBase *mymakeLibrary(struct InternalConsts *myConsts, ULONG funPointer)
  * It cannot set PCI memory aside for a card. The init tool PPCInit (ppcinit/,
  * the last line of ENVARC:PCI-Configuration) gives it the size of the card's
  * memory window, and this library takes the address and the size it then holds
- * (AllocPCIMem). The MPC107 cards (Rapture, Sonnet), the K1 and the M1s go this
- * way. A Harrier does not yet: its memory has to be measured first.
+ * (AllocPCIMem). The MPC107 cards (Rapture, Sonnet), the K1, the M1s and the
+ * Harrier go this way. A Harrier's memory has to be measured before its size can
+ * be given: PPCInit does that too (ppcinit/harrier.c).
  *
  * ic_pciType stays the BOARD (VENDOR_E3B or VENDOR_ELBOX), so what depends on
  * the board holds here too; ic_openPci says which library ic_PciBase is.
@@ -485,12 +486,6 @@ static struct pci_dev* findOpenPci(struct InternalConsts* myConsts)
     {
         if (card = pci_find_device(cardList[n] & 0xffff, cardList[n] >> 16, NULL))
         {
-            if ((cardList[n] >> 16) == DEVICE_HARRIER)
-            {
-                PrintCrtErr(myConsts, "This PPC card does not work with openpci.library yet");
-                return NULL;
-            }
-
             myConsts->ic_deviceID   = cardList[n] >> 16;
             myConsts->ic_bridgeBase = openPciAttr(myConsts, card, PRM_PCIToHostOffset);
 
@@ -3331,6 +3326,38 @@ static ULONG harrierMirror(struct InternalConsts* myConsts, ULONG base, ULONG si
     return 0;
 }
 
+/*
+ * A HARRIER THROUGH openpci.library (24 Dec 2026, the user: "yes, do the Harrier now", and
+ * "so ppcinit reserves and powerpc.library takes those addresses and reservations"). PPCInit
+ * reserved all five: BAR 0 (4 KB) for the message registers, BAR 1 (4 KB) for the Harrier's own
+ * registers, BAR 3 (256 KB) for its interrupt controller, and BAR 2 and BAR 4 for the RAM, which
+ * it measured first. harrierPciMemory gets those two from AllocPCIMem, as on the other paths.
+ * The bus master bit is set here, because openpci.library switches on memory and I/O and
+ * nothing else (40.16, its code at 0x2ec2).
+ * NO COUNTERPART in 17.13b (powerpc.s:150-226).
+ */
+static ULONG openPciHarrier(struct InternalConsts* myConsts, ULONG card, ULONG* pmepBase, ULONG* configBase,
+                            ULONG* mpicBase)
+{
+    UWORD command;
+
+    *pmepBase   = AllocPCIMem(myConsts, card, PCIMEM_4K, PCIBAR_0);
+    *configBase = AllocPCIMem(myConsts, card, PCIMEM_4K, PCIBAR_1);
+    *mpicBase   = AllocPCIMem(myConsts, card, PCIMEM_256KB, PCIBAR_3);
+
+    if ((!(*pmepBase)) || (!(*configBase)) || (!(*mpicBase)) ||
+        (!(AllocPCIMem(myConsts, card, PCIMEM_64MB, PCIBAR_2))))
+    {
+        PrintCrtErr(myConsts, "No PCI memory was set aside for the PPC card.\nPPCInit must be the last line of ENVARC:PCI-Configuration");
+        return FALSE;
+    }
+
+    command = ReadConfigWord(myConsts, card, PCI_OFFSET_COMMAND) | MEMORYSPACE_ENABLE | BUSMASTER_ENABLE;
+    WriteConfigWord(myConsts, card, PCI_OFFSET_COMMAND, command);
+
+    return TRUE;
+}
+
 /********************************************************************************************
 *
 *   Setting up cards based on the Harrier chipset (PowerPlus III).
@@ -3349,6 +3376,16 @@ struct InitData* SetupHarrier(struct InternalConsts* myConsts, ULONG devfuncnum,
 
     struct ExecBase* SysBase = myConsts->ic_SysBase;
 
+    if (myConsts->ic_openPci)
+    {
+        offset = myConsts->ic_bridgeBase;
+
+        if (!(openPciHarrier(myConsts, devfuncnum, &pmepBase, &configBase, &mpicBase)))
+        {
+            return FALSE;
+        }
+    }
+    else
     if (myConsts->ic_pciType == VENDOR_E3B)
     {
         devfuncnum = (ULONG)pppcdevice;
@@ -3493,6 +3530,18 @@ struct InitData* SetupHarrier(struct InternalConsts* myConsts, ULONG devfuncnum,
 
     ULONG value, value2;
 
+    if (myConsts->ic_openPci)
+    {
+        /*
+         * Both boards: the 512 MB of PCI memory the card is in, which the PPC sees at
+         * their Amiga address + OFFSET_PCIMEM. The same values as the two branches below:
+         * a FireStorm's 512 MB begin at PCI address 0, a Mediator's at 0x60000000, where
+         * offset is 0.
+         */
+        value = ((pmepBase - offset) & 0xE0000000) + offset;
+        value2 = ((-(offset + OFFSET_PCIMEM)) | XCSR_OTAT_ENA | XCSR_OTAT_WPE | XCSR_OTAT_SGE | XCSR_OTAT_RAE | XCSR_OTAT_MEM);
+    }
+    else
     if (myConsts->ic_pciType == VENDOR_E3B)
     {
         /*
