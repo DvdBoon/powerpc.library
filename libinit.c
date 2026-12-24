@@ -851,6 +851,33 @@ __entry struct PPCBase *LibInit(__reg("d0") struct PPCBase *ppcbase,
             myConsts->ic_gfxType = VENDOR_3DFX;
 
             D(("3DFX card detected, Gfx address at %08lx, config address at %08lx\n", myConsts->ic_gfxMem, myConsts->ic_gfxConfig));
+
+            /*
+             * THE SECOND GRAPHICS CARD'S REGISTERS BEHIND A MEDIATOR (23 Dec 2026,
+             * "go, mediator windows"): as the Prometheus branch below (radeonbar2,
+             * 19 Nov 2026), the first Radeon of atiList next to the Voodoo keeps its
+             * BAR2, its 64 KB register window, in ic_gfx2Config, and mmuSetup maps it
+             * (setupppc.c). Without it that Radeon's registers had no PPC mapping
+             * here, the case that ended in a data exception on a FireStorm (DAR =
+             * BAR2 + 0x9000). The K1/PCI M1's window 0 covers the whole
+             * Mediator window (SetupKiller), as the Harrier's outbound window does
+             * (SetupHarrier). NO COUNTERPART in 17.13b (powerpc.s:357-359: an ATI's
+             * window only for an ATI main card).
+             */
+            {
+                ULONG radeonNo;
+                struct PciDevice* radeon;
+
+                for (radeonNo = 0; atiList[radeonNo]; radeonNo++)
+                {
+                    if (radeon = FindPciDevice(VENDOR_ATI, atiList[radeonNo], 0))
+                    {
+                        myConsts->ic_gfx2Config = radeon->pd_ABaseAddress2;
+                        D(("Second card, a Radeon: registers at %08lx\n", myConsts->ic_gfx2Config));
+                        break;
+                    }
+                }
+            }
         }
         else
         {
@@ -2860,11 +2887,28 @@ struct InitData* SetupKiller(struct InternalConsts* myConsts, ULONG devfuncnum,
             return FALSE;
         }
 
+        /*
+         * THE WHOLE MEDIATOR WINDOW (23 Dec 2026, the user: "the mediator only has
+         * 512MB of space. so everything is in that 512mb window", then "go, mediator
+         * windows"). Window 0 and its local access window took the primary card's
+         * address (17.15), so PCILAWBAR1 was not aligned to the window's 512 MB
+         * unless that card sat at the start of the Mediator window (MPC8349EA RM
+         * Table 5-11, PDF 204: "should be aligned to the window size"). POBAR0 and
+         * POTAR0 are used by their top 3 bits only (POCMR0's mask, Table 11-4, PDF
+         * 543): for them it is the same 512 MB as before. Now both start at
+         * pb_MemAddress, as SetupHarrier's outbound window behind a Mediator. Not
+         * run on a K1 or a PCI M1 yet. A memory BAR's Amiga address is its
+         * PCI address there (mediatorpci.h:62-63), so the window is local
+         * pb_MemAddress + OFFSET_PCIMEM -> PCI pb_MemAddress. 17.13b: its local
+         * access window MATCHES (pcibase_MemWindow + 0x60000000, powerpc.s:1292-1310);
+         * its outbound windows were the card's memory and window 2 for an ATI's
+         * register block (:1326-1350), which this one window covers: DIVERGES in shape.
+         */
         configBase   = ppcdevice->pd_ABaseAddress0;
         ppcmBx       = ppcmemBase;
-        startAddress = myConsts->ic_gfxMem + OFFSET_PCIMEM;
+        startAddress = MediatorPCIBase->pb_MemAddress + OFFSET_PCIMEM;
         offset       = 0;
-        vgamemBase   = myConsts->ic_gfxMem;
+        vgamemBase   = MediatorPCIBase->pb_MemAddress;
     }
     else
     {
@@ -2908,53 +2952,17 @@ struct InitData* SetupKiller(struct InternalConsts* myConsts, ULONG devfuncnum,
     writememL(configBase, IMMR_POCMR0, POCMR_EN|POCMR_CM_512MB);
 
     /*
-     * WINDOW 1: THE SECOND CARD'S MEMORY AS EXTRA MEMORY (:496-500), as
-     * 17.13b's DoSecWin (powerpc.s:1352-1374): local ic_startBAT +
-     * OFFSET_PCIMEM -> PCI ic_startBAT, at the size the detection found
-     * (17.13b read its size index as a byte size and always opened 128 MB).
-     * With its own local access window, PCILAWBAR0, the user's choice:
-     * 17.13b's single one spanned the whole Mediator window
-     * (powerpc.s:1302-1310), ours spans 512 MB from the primary card (above),
-     * which need not reach the second card. ic_sizeBAT is only set behind a
-     * Mediator, where the detection runs. FIXES.md "#3: RESTORE 17.13b's
-     * MAPPING", 1 Nov 2026.
-     *
-     * ON A FIRESTORM (ENV:sonnet/AddRadeonMem, 19 Nov 2026) ic_sizeBAT can be
-     * set as well, for a Radeon's memory (findRadeonMem). Window 0 above
-     * already carries PCI 0 to 512 MB there, the Radeon's memory included,
-     * and an outbound window must not overlap another (MPC8349EA RM p. 546),
-     * so window 1 stays shut. MATCHES 17.13b for the Mediator (DoSecWin,
-     * powerpc.s:1352-1374); NO COUNTERPART on a FireStorm.
+     * NO WINDOW 1 (23 Dec 2026, "go, mediator windows"). It carried the second
+     * card's memory, the Mediator's "pcidma memory" (ic_startBAT, ic_sizeBAT;
+     * BAT3 on the PPC side, setupppc.c), as 17.13b's DoSecWin
+     * (powerpc.s:1352-1374), from 1 Nov 2026 (FIXES.md "#3: RESTORE 17.13b's
+     * MAPPING"). Window 0 covers the 512 MB of the Mediator window, and on a
+     * FireStorm PCI 0 to 512 MB from the board's base, so that memory lies in
+     * window 0 on both bridges: window 1 overlapped it, and outbound source
+     * windows must not overlap (MPC8349EA RM p. 546, PDF 546). Window 1 stays
+     * switched off (POCMR1 = 0 above), as it already did on a FireStorm. 17.13b:
+     * DIVERGES (one window where it opened two).
      */
-    if ((myConsts->ic_sizeBAT) && (myConsts->ic_pciType == VENDOR_ELBOX))
-    {
-        ULONG cmSize, lawSize;
-
-        if (myConsts->ic_sizeBAT == 0x4000000)
-        {
-            cmSize  = POCMR_CM_64MB;
-            lawSize = LAWAR_64MB;
-        }
-        else if (myConsts->ic_sizeBAT == 0x8000000)
-        {
-            cmSize  = POCMR_CM_128MB;
-            lawSize = LAWAR_128MB;
-        }
-        else
-        {
-            cmSize  = POCMR_CM_256MB;
-            lawSize = LAWAR_256MB;
-        }
-
-        D(("Setting up the second card's memory: PCI window at %08lx located from %08lx\n",
-           myConsts->ic_startBAT + OFFSET_PCIMEM, myConsts->ic_startBAT));
-
-        writememL(configBase, IMMR_PCILAWBAR0, (myConsts->ic_startBAT + OFFSET_PCIMEM));
-        writememL(configBase, IMMR_PCILAWAR0, (LAWAR_EN|lawSize));
-        writememL(configBase, IMMR_POBAR1, ((myConsts->ic_startBAT + OFFSET_PCIMEM) >> 12));
-        writememL(configBase, IMMR_POTAR1, (myConsts->ic_startBAT >> 12));
-        writememL(configBase, IMMR_POCMR1, POCMR_EN|cmSize);
-    }
 
     /*
      * TSEC1 DISARMED BEFORE THE KERNEL STARTS (17.17, for killernic.device). IMASK is the

@@ -195,6 +195,9 @@ What has changed since 17.16:
   set-ups also use the board's base (tested on a Harrier and an MPC107 card).
 - FireStorm with a Voodoo and a Radeon: PPC programs can reach the Radeon's
   registers (a Warp3D driver for the Radeon no longer crashes in ramlib_PPC).
+- Mediator with a Voodoo and a Radeon: PPC programs can reach the Radeon's
+  registers there too. Mediator with a K1 or PCI M1: one window over all of its
+  PCI memory instead of two that overlapped. Neither has been tested yet.
 - openpci.library is tried before prometheus.library and pci.library (tested on
   a Rapture and a Harrier behind a Mediator; NOT tested on a Sonnet, K1 or M1).
   It needs PPCInit in LIBS:PCI/ and as the last line of
