@@ -690,7 +690,7 @@ _FinalCalc:
 
         stw     r4,WAITTIME_UPPER(r8)
         stw     r5,WAITTIME_LOWER(r8)
-        mfctr   r9
+        mtctr   r9
         blr
 
 #********************************************************************************************
