@@ -1933,7 +1933,12 @@ PPCFUNCTION ULONG myWaitPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __re
 
 		CauseDECInterrupt(PowerPCBase);
 
-		while((volatile)myTask->tp_Task.tc_State != TS_RUN);
+		/*
+		 * THE WAIT READS tc_State EVERY TIME, as CheckExcSignal does since T5:
+		 * "(volatile)x" makes the value volatile, not the load, and tc_State is
+		 * a plain UBYTE in struct Task, so the loop may spin on a register.
+		 */
+		while(*((volatile UBYTE*)&myTask->tp_Task.tc_State) != TS_RUN);
 
 		while(!(LockMutexPPC((volatile ULONG)&PowerPCBase->pp_Mutex)));
 
