@@ -1633,6 +1633,22 @@ PPCKERNEL void SwitchPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("
         }
         else if (currTask->tp_Task.tc_State == TS_CHANGING)
         {
+            /*
+             * A SIGNAL THAT CAME IN BEFORE THE TASK STORED TS_CHANGING KEEPS IT
+             * RUNNING. myWaitPPC tests tc_SigRecvd under pp_Mutex, frees the
+             * mutex and only then stores TS_CHANGING. A signal handled in that
+             * window (HandleMsgs, mySignalPPC) finds the task running and leaves
+             * it TS_RUN, which WaitPPC then overwrites. Parked here, the task
+             * would sit in pp_WaitingTasks with its signal already there until
+             * the next TaskCheck, up to a slice later: TaskCheck ran before this
+             * switch and did not see it in the list yet.
+             */
+            if (currTask->tp_Task.tc_SigWait & currTask->tp_Task.tc_SigRecvd)
+            {
+                currTask->tp_Task.tc_State = TS_RUN;
+                break;
+            }
+
             currTask->tp_Task.tc_State = TS_WAIT;
             /*
              * WHEN THE WAIT BEGINS, powerpc.p:4930-4933 "mftbl r4 /
