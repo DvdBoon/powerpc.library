@@ -1439,11 +1439,18 @@ PPCFUNCTION VOID myInsertPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 
 PPCFUNCTION VOID myAddHeadPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct List* list, __reg("r5") struct Node* node)
 {
+	/*
+	 * THE NODE IS LINKED BEFORE THE LIST POINTS AT IT: its own links first,
+	 * then the back link of the old head, the head pointer last. A forward
+	 * walk interrupted at any store (an exception walking pp_ReadyExc,
+	 * pp_RemovedExc, T6) sees either the old list or the new one, never the
+	 * new node with links it has not got yet.
+	 */
 	struct Node* succ = list->lh_Head;
-	list->lh_Head = node;
 	node->ln_Succ = succ;
 	node->ln_Pred = (struct Node*)list;
 	succ->ln_Pred = node;
+	list->lh_Head = node;
 
 	return;
 }
@@ -1456,11 +1463,12 @@ PPCFUNCTION VOID myAddHeadPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 
 PPCFUNCTION VOID myAddTailPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct List* list, __reg("r5") struct Node* node)
 {
+	/* as myAddHeadPPC: the node's links first, so a backward walk never meets an unlinked node */
 	struct Node* tailpred = list->lh_TailPred;
-	list->lh_TailPred = node;
 	node->ln_Succ = (struct Node*)&list->lh_Tail;
 	node->ln_Pred = tailpred;
 	tailpred->ln_Succ = node;
+	list->lh_TailPred = node;
 
 	return;
 }
