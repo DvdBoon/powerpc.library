@@ -89,12 +89,13 @@ static LONG priListEmpty(struct MinList* list)
  * tp_Totalelapsed, and ReSchedule folds each snapshot into tp_Prioffset and
  * zeroes tp_Priority.
  *
- * tp_Desired == 0 IS GUARDED HERE and is not a rare case: functionsppc.c:553
- * creates every task with zero and only CPUStats fills it from the NICE table,
- * so every task is in this state until the first pass. divwu by zero does not
+ * tp_Desired == 0 IS GUARDED HERE and is not a rare case: a task that the 68k
+ * side starts (DispatchPPC, kernel.c) has zero until the next statistics in
+ * CPUStats fill it from the NICE table, up to 150 ms later. CreateTaskPPC sets
+ * it at creation, as WarpOS (powerpc.p:9329-9337). divwu by zero does not
  * trap on PowerPC, it returns an undefined result -- the same silent-garbage
  * hazard as the tp_Busy division fixed in 57984e9. A quotient of "infinity"
- * would mean infinitely over share and would starve every new task, so with
+ * would mean infinitely over share and would starve such a task, so with
  * nothing measured yet this makes no judgement and leaves tp_Priority alone.
  */
 static void priDecay(struct TaskPPC* task)
