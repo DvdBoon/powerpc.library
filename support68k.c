@@ -432,10 +432,12 @@ void commonRemTask(__reg("a1") struct Task* myTask, __reg("d0") ULONG flag, __re
         if (found)
         {
             /*
-             * ONLY A PPC TASK THAT EXISTS IS ENDED -- M3 (REVIEW-LIB.md). An
-             * entry whose first call never came back has no PPC task, and
+             * ONLY A PPC TASK THAT EXISTS IS ENDED -- M3 (REVIEW-LIB.md).
              * HandleMsgs (kernel.c) routes ID_END through mf_PPCTask: NULL
-             * was dereferenced there. NO COUNTERPART in WarpOS, whose entry
+             * was dereferenced there. RunPPC fills mt_PPCTask in as it sends
+             * the first call, and GortInt clears it when the PPC task has
+             * crashed or ended by itself: no frame then goes to a task that
+             * Kryten has freed. NO COUNTERPART in WarpOS, whose entry
              * always holds its PPC process (CreatePPCProc runs before
              * CreateCoreEntry, powerpc.s:3754-3755, :3816) and whose RemTask
              * patch signals it (:5039-5041).
@@ -446,6 +448,29 @@ void commonRemTask(__reg("a1") struct Task* myTask, __reg("d0") ULONG flag, __re
                 myFrame->mf_Identifier = ID_END;
                 myFrame->mf_PPCTask = found->mt_PPCTask;
                 SendMsgFrame(PowerPCBase, myFrame);
+            }
+            /*
+             * THE PORT IS myTask's (after a patch by Michal Schulz, 25 Dec 2026).
+             * DeleteMsgPort frees mp_SigBit in the task that calls it. In a
+             * RemTask of another task that is the remover, which lost a bit of its
+             * own with that number. Signal -1 is harmless to free (exec autodoc,
+             * FreeSignal), and the port's bit goes with its task.
+             *
+             * FRAMES STILL ON IT GO BACK to the frame pool; deleted with the port
+             * they were lost to it. The entry is off the list, so GortInt adds no
+             * more (MirrorOfFrame). 17.13b does neither (powerpc.s:3142-3143), and
+             * WarpOS frees the bit in the remover too (powerpc.s:5043-5045): THIS
+             * DIVERGES from both. Test: tests/mirrorend.
+             */
+            struct MsgFrame* oldFrame;
+
+            while (oldFrame = (struct MsgFrame*)GetMsg(found->mt_Port))
+            {
+                FreeMsgFrame(PowerPCBase, oldFrame);
+            }
+            if (myTask != SysBase->ThisTask)
+            {
+                found->mt_Port->mp_SigBit = -1;
             }
             DeleteMsgPort(found->mt_Port);
             FreeVec(found);
@@ -497,6 +522,26 @@ PATCH68K void patchRemTask(__reg("a1") struct Task* myTask, __reg("a6") struct E
 /********************************************************************************************/
 
 /*
+ * THE FINAL PC OF A PROCESS THAT BROUGHT NONE (Michal Schulz, 25 Dec 2026). Such a process
+ * got patchRemTask, the SetFunction replacement, which takes a1 = task and a6 = SysBase. As
+ * a final PC it is reached by the process's last rts, with whatever the program left in both:
+ * another task was removed, or a call went through a base that is not exec's. No register is
+ * valid here: SysBase comes from address 4 and the task is the running one. 17.13b's ExitCode
+ * passes a1 and a6 on as they are (powerpc.s:3099-3104, :3168): THIS DIVERGES; WarpOS's
+ * TaskTermination does this (powerpc.s:5009-5012): THIS MATCHES. tests/patches68k.c, P2.6.
+ */
+PATCH68K void DefaultExitCode(void)
+{
+    struct ExecBase* SysBase = *((struct ExecBase**)4);
+
+    patchRemTask(NULL, SysBase);
+
+    return;
+}
+
+/********************************************************************************************/
+
+/*
  * SysExit (13 Dec 2026, the user: "Fix it for 17.17 with the ROM check"). Two
  * faults of 17.13b's AddTask patch (StartCode, powerpc.s:3156-3171), carried
  * over until now:
@@ -529,7 +574,7 @@ PATCH68K APTR patchAddTask(__reg("a1") struct Task* myTask, __reg("a2") APTR ini
     {
         if (!(finalPC))
         {
-            finalPC = (APTR)&patchRemTask;
+            finalPC = (APTR)&DefaultExitCode;
         }
         else if (((ULONG)finalPC >= ROM_START) && ((ULONG)finalPC <= ROM_END))
         {
@@ -1412,6 +1457,7 @@ FUNC68K void MirrorTask(void)
 {
 	struct PrivatePPCBase* PowerPCBase = (struct PrivatePPCBase*)myPPCBase;
 	struct ExecBase* SysBase = PowerPCBase->pp_PowerPCBase.PPC_SysLib;
+    struct DosLibrary* DOSBase = PowerPCBase->pp_PowerPCBase.PPC_DosLib;
 	struct MsgFrame* myFrame;
     struct MsgPort* mirrorPort;
     struct MirrorTask* myMirror = NULL;
@@ -1472,6 +1518,18 @@ FUNC68K void MirrorTask(void)
         return;
     }
 
+    /*
+     * THE ENTRY IS NEEDED: GortInt gives a frame for a port that is on no entry back
+     * (MirrorOfFrame). When memory is short, wait and try again, as MasterControl does for
+     * this process (P5). With TF_PPC clear, in Amiga memory, as RunPPC's entries: GortInt
+     * reads them in the interrupt.
+     */
+    while (!(myMirror = (struct MirrorTask*)AllocVec(sizeof(struct MirrorTask),
+                                                     (MEMF_PUBLIC | MEMF_CLEAR))))
+    {
+        Delay(50);
+    }
+
     myTask->tc_Flags |= TF_PPC;
 
     if (myFrame = (struct MsgFrame*)myTask->tc_UserData)
@@ -1508,20 +1566,16 @@ FUNC68K void MirrorTask(void)
      * returns PPERR_ASYNCERR only for an entry marked PPF_ASYNC, and AllocVec
      * with MEMF_CLEAR leaves mt_Flags zero.
      */
-    if (myMirror = (struct MirrorTask*)AllocVec(sizeof(struct MirrorTask),
-                                                (MEMF_PUBLIC | MEMF_CLEAR)))
-    {
-        myMirror->mt_Task    = myTask;
-        myMirror->mt_Port    = mirrorPort;
-        myMirror->mt_PPCTask = myFrame ? myFrame->mf_PPCTask : NULL;
+    myMirror->mt_Task    = myTask;
+    myMirror->mt_Port    = mirrorPort;
+    myMirror->mt_PPCTask = myFrame ? myFrame->mf_PPCTask : NULL;
 
-        Disable();
+    Disable();
 
-        AddHead((struct List*)&PowerPCBase->pp_MirrorList,
-                (struct Node*)myMirror);
+    AddHead((struct List*)&PowerPCBase->pp_MirrorList,
+            (struct Node*)myMirror);
 
-        Enable();
-    }
+    Enable();
 
     /* bits 0-11 do not cross; 0x010/0x100/0x400 are the PPC side's own
      * SIGF_SINGLE/SIGF_DOS/SIGF_WAIT. The reasoning, and the "+", are in
@@ -1579,7 +1633,21 @@ FUNC68K void MirrorTask(void)
                 myTask->tc_SigRecvd |= myFrame->mf_Signals;
                 myFrame->mf_MirrorPort = mirrorPort;
 
+                myMirror->mt_Depth += 1;        //a RunPPC in here is nested: callCrashed, functions68k.c
                 Run68KCall(SysBase, &myFrame->mf_PPCArgs);
+                myMirror->mt_Depth -= 1;
+
+                if (!(myMirror->mt_PPCTask))    //it went during the call: nobody to answer
+                {
+                    FreeMsgFrame(PowerPCBase, myFrame);
+                    if (myMirror->mt_Crashed)   //the ID_FAIL may be taken by that RunPPC
+                    {
+                        commonRemTask(NULL, 1, SysBase);
+                        ((struct Process*)myTask)->pr_CurrentDir = startDir;
+                        return;
+                    }
+                    continue;                   //its ID_END is on the port
+                }
 
                 /* not cleared: the copy below overwrites all 192 bytes (G1 D) */
                 struct MsgFrame* doneFrame = CreateMsgFrameNoClear(PowerPCBase);
@@ -1599,21 +1667,16 @@ FUNC68K void MirrorTask(void)
                 SendMsgFrame(PowerPCBase, doneFrame);
                 FreeMsgFrame(PowerPCBase, myFrame);
             }
-            else if (myFrame->mf_Identifier == ID_END)
+            else if ((myFrame->mf_Identifier == ID_END) || (myFrame->mf_Identifier == ID_FAIL))
             {
+                /* the PPC task ended, or crashed (ID_FAIL, CommonExcError in kernel.c) */
                 FreeMsgFrame(PowerPCBase, myFrame);
 
-                /* take the entry registered above back out, so the list
-                 * holds only live mirrors. The port is left alone: this
-                 * function never deleted it, and changing that is a separate
-                 * question from registering the pairing. */
-                if (myMirror)
-                {
-                    Disable();
-                    Remove((struct Node*)myMirror);
-                    Enable();
-                    FreeVec(myMirror);
-                }
+                /* the entry registered above comes off the list, so that it
+                 * holds only live mirrors, and the port goes with it. The port
+                 * was left behind here: a late frame could still be put on it.
+                 * GortInt gives such a frame back now (MirrorOfFrame). */
+                commonRemTask(NULL, 1, SysBase);
                 ((struct Process*)myTask)->pr_CurrentDir = startDir;
                 return;
             }
@@ -1961,6 +2024,44 @@ FUNC68K void MasterControl(void)
 
 /********************************************************************************************
 *
+*	The mirror a frame is for, or NULL if it has ended (after a patch by Michal Schulz, 25 Dec
+*	2026). GortInt put a frame on the port that its PPC task remembers, and wrote tc_SigAlloc
+*	through that port's mp_SigTask, with no look at whether the port still exists. A program
+*	that ends takes its entry off pp_MirrorList and then deletes its port (commonRemTask):
+*	a frame of its PPC task that came later went through freed memory. A program that made an
+*	asynchronous RunPPC and ended before the PPC was ready did it every time, with the ID_FPPC.
+*	Now a frame whose mirror is not on the list goes back to the frame pool.
+*
+*	BY PORT AND PPC TASK: the memory of a deleted port can be the next program's port, and the
+*	frame would answer a call of that program's.
+*
+*	This runs in the interrupt: no task runs during the walk. Both AddHeads on the list are
+*	under Disable (myCRunPPC, MirrorTask), for exec's AddHead points the list at the node before
+*	it sets the node's links. commonRemTask's Remove is under Forbid: one store takes the node
+*	out of the forward chain. 17.13b puts the frame without a look (MsgT68k and MsgFPPC,
+*	powerpc.s:2527-2549): THIS DIVERGES. NO COUNTERPART in WarpOS, whose two CPUs share the
+*	entry's own memory. Test: tests/mirrorend.
+*
+*********************************************************************************************/
+
+static struct MirrorTask* MirrorOfFrame(struct PrivatePPCBase* PowerPCBase, struct MsgPort* port, struct TaskPPC* ppcTask)
+{
+    struct MirrorTask* currMir = (struct MirrorTask*)PowerPCBase->pp_MirrorList.mlh_Head;
+    struct MirrorTask* nxtMir;
+
+    while (nxtMir = (struct MirrorTask*)currMir->mt_Node.mln_Succ)
+    {
+        if ((currMir->mt_Port == port) && (currMir->mt_PPCTask == ppcTask))
+        {
+            return currMir;
+        }
+        currMir = nxtMir;
+    }
+    return NULL;
+}
+
+/********************************************************************************************
+*
 *	Interrupt that gets called by the PPC card.
 *
 *********************************************************************************************/
@@ -2032,11 +2133,28 @@ FUNC68K ULONG GortInt(__reg("a1") APTR data, __reg("a5") APTR code)
 			{
 				case ID_T68K:
 				case ID_END:
+				case ID_FAIL:
 				{
                     struct MsgPort* mirrorPort;
                     if (mirrorPort = myFrame->mf_MirrorPort)
 					{
-						if (myFrame->mf_Identifier != ID_END)
+                        struct MirrorTask* myMirror = MirrorOfFrame(PowerPCBase, mirrorPort, myFrame->mf_PPCTask);
+
+                        if (!(myMirror))        //it has ended, and its port with it
+                        {
+                            FreeMsgFrame(PowerPCBase, myFrame);
+                            break;
+                        }
+						if (myFrame->mf_Identifier != ID_T68K)
+                        {
+                            /* the PPC task is gone: nothing more is sent to it */
+                            myMirror->mt_PPCTask = NULL;
+                            if (myFrame->mf_Identifier == ID_FAIL)
+                            {
+                                myMirror->mt_Crashed = 1;
+                            }
+                        }
+                        else
                         {
                             /* assign, keeping the mirror's port bit -- as
                              * Sonnet's MsgT68k does from the same place,
@@ -2056,6 +2174,12 @@ FUNC68K ULONG GortInt(__reg("a1") APTR data, __reg("a5") APTR code)
 				case ID_FPPC:
 				{
                     struct MsgPort* replyPort = myFrame->mf_Message.mn_ReplyPort;
+
+                    if (!(MirrorOfFrame(PowerPCBase, replyPort, myFrame->mf_PPCTask)))
+                    {
+                        FreeMsgFrame(PowerPCBase, myFrame);     //the caller has ended: RunPPC's port, mt_Port
+                        break;
+                    }
 					/* assign, keeping the caller's port bit -- Sonnet's
 					 * MsgFPPC, powerpc.s:2546 */
 					struct Task* sigTask = replyPort->mp_SigTask;

@@ -73,10 +73,12 @@ ULONG               wb_CallCount[4];
 
 struct MirrorTask {
 struct MinNode      mt_Node;
-struct TaskPPC*     mt_PPCTask;
+struct TaskPPC* volatile mt_PPCTask;        //NULL once GortInt has seen its ID_END or ID_FAIL
 struct Task*        mt_Task;
 struct MsgPort*     mt_Port;
 ULONG               mt_Flags;
+UWORD               mt_Depth;               //Run68KCalls under way for the PPC task: a RunPPC made in one is nested
+volatile UWORD      mt_Crashed;             //ID_FAIL has come (GortInt)
 };
 
 struct PPCZeroPage {

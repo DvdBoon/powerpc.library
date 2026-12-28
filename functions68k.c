@@ -184,12 +184,28 @@ LIBFUNC68K LONG myCRunPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg(
      * the rest of the call uses it outside the Forbid. NULL: this task has none yet.
      */
     struct MirrorTask* myMirror = FindMirror(PowerPCBase, thisTask);
+    struct TaskPPC*    ppcTask  = NULL;     //its PPC task, read once: GortInt clears mt_PPCTask from the interrupt
 
     if (myMirror)
     {
         if (myMirror->mt_Flags & PPF_ASYNC)
         {
             return (PPERR_ASYNCERR);
+        }
+        /*
+         * ITS PPC TASK IS GONE: it crashed (ID_FAIL) or was deleted (ID_END). The entry
+         * goes, and this call starts a fresh PPC task below. Inside a Run68K callback
+         * (mt_Depth) the call that runs the callback still uses the entry: refused, until
+         * that call has returned too. Test: tests/mirrorend.
+         */
+        if (!(ppcTask = myMirror->mt_PPCTask))
+        {
+            if (myMirror->mt_Depth)
+            {
+                return (PPERR_MISCERR);
+            }
+            commonRemTask(NULL, 1, SysBase);
+            myMirror = NULL;
         }
     }
 
@@ -351,7 +367,7 @@ LIBFUNC68K LONG myCRunPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg(
     myFrame->mf_Message.mn_Node.ln_Name = (APTR)stackSize;
     myFrame->mf_Message.mn_ReplyPort    = myMirror->mt_Port;
     myFrame->mf_MirrorPort              = myMirror->mt_Port;
-    myFrame->mf_PPCTask                 = myMirror->mt_PPCTask;
+    myFrame->mf_PPCTask                 = ppcTask;                  //NULL for a first call: the kernel makes the task (HandleMsgs, kernel.c)
     /*
      * THE SIGNALS SENT ARE TAKEN OFF THIS TASK -- M4 (REVIEW-LIB.md, 10 Nov 2026).
      * mf_Signals was built from tc_SigRecvd and left there, so the first Wait in
@@ -374,7 +390,24 @@ LIBFUNC68K LONG myCRunPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg(
     copyLongs(SysBase, (APTR)PPStruct, (APTR)(&myFrame->mf_PPCArgs), sizeof(struct PPCArgs));
     myFrame->mf_PPCArgs.PP_Stack = stackPP;     //the copy, or NULL: the PPC side reads its stack arguments here
 
+    /*
+     * THE ENTRY KNOWS ITS PPC TASK FROM THE START: DispatchPPC (kernel.c) builds the task
+     * in newPPCTask. mt_PPCTask used to be filled in when the first frame came back, in
+     * WaitForPPC. A program that made one asynchronous call and ended without WaitForPPC
+     * left it NULL, and commonRemTask then sent no ID_END: the PPC task stayed for ever,
+     * with its memory. Before the frame goes, since GortInt compares it with the frames
+     * that come back; in one Forbid with the send, so that a RemTask by another process
+     * finds both or neither. 17.13b fills it in from the frames too (powerpc.s:3896,
+     * :3925): THIS DIVERGES; WarpOS's entry holds the PPC process from its creation
+     * (powerpc.s:3754-3755, :3816): THIS MATCHES. Test: tests/mirrorend.
+     */
+    Forbid();
+    if (newPPCTask)
+    {
+        myMirror->mt_PPCTask = (struct TaskPPC*)newPPCTask;
+    }
     SendMsgFrame(PowerPCBase, myFrame);
+    Permit();
 
     if (PPStruct->PP_Flags & PPF_ASYNC)     //M6: a bit, as the stack test above
     {
@@ -397,6 +430,21 @@ LIBFUNC68K LONG myCRunPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg(
 *	LONG WaitForPPC(struct PowerPC* message)
 *
 ********************************************************************************************/
+
+/*
+ * THE PPC TASK OF A CALL HAS CRASHED (ID_FAIL, from CommonExcError in kernel.c). The call
+ * fails. The entry goes with the outermost call: a RunPPC made inside a Run68K callback
+ * leaves it, for the call or the MirrorTask that runs the callback still uses it and finds
+ * mt_Crashed when the callback is back.
+ */
+static LONG callCrashed(struct ExecBase* SysBase, struct MirrorTask* myMirror)
+{
+    if (!(myMirror->mt_Depth))
+    {
+        commonRemTask(NULL, 1, SysBase);
+    }
+    return (PPERR_MISCERR);
+}
 
 LIBFUNC68K LONG myWaitForPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg("a0") struct PPCArgs* PPStruct)
 {
@@ -593,9 +641,20 @@ LIBFUNC68K LONG myWaitForPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __r
                     thisTask->tc_SigAlloc = myFrame->mf_Arg[0]
                                           | (1 << (ULONG)myMirror->mt_Port->mp_SigBit);
                     thisTask->tc_SigRecvd |= myFrame->mf_Signals;
-                    myMirror->mt_PPCTask = myFrame->mf_PPCTask;
 
+                    myMirror->mt_Depth += 1;        //a RunPPC in here is nested: callCrashed, above
                     Run68KCall(SysBase, &myFrame->mf_PPCArgs);
+                    myMirror->mt_Depth -= 1;
+
+                    if (!(myMirror->mt_PPCTask))    //it went during the call: nobody to answer
+                    {
+                        FreeMsgFrame(PowerPCBase, myFrame);
+                        if (myMirror->mt_Crashed)
+                        {
+                            return (callCrashed(SysBase, myMirror));
+                        }
+                        continue;                   //its ID_END is on the port
+                    }
 
                     /* not cleared: the copy below overwrites all 192 bytes (G1 D) */
                     struct MsgFrame* doneFrame = CreateMsgFrameNoClear(PowerPCBase);
@@ -635,7 +694,6 @@ LIBFUNC68K LONG myWaitForPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __r
                 else if (myFrame->mf_Identifier == ID_FPPC)
                 {
                     thisTask->tc_SigRecvd |= myFrame->mf_Signals;
-                    myMirror->mt_PPCTask = myFrame->mf_PPCTask;
 
                     /*
                      * THE REGISTERS ONLY, PP_Regs and PP_FRegs. The reply
@@ -653,6 +711,11 @@ LIBFUNC68K LONG myWaitForPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __r
                               sizeof(PPStruct->PP_Regs) + sizeof(PPStruct->PP_FRegs));
                     FreeMsgFrame(PowerPCBase, myFrame);
                     return (PPERR_SUCCESS);
+                }
+                else if (myFrame->mf_Identifier == ID_FAIL)
+                {
+                    FreeMsgFrame(PowerPCBase, myFrame);
+                    return (callCrashed(SysBase, myMirror));
                 }
                 else if (myFrame->mf_Identifier == ID_END)
                 {

@@ -69,6 +69,7 @@ PATCH68K APTR   patchAllocMem  (__reg("d0") ULONG byteSize, __reg("d1") ULONG at
 PATCH68K APTR   patchAddTask   (__reg("a1") struct Task* myTask, __reg("a2") APTR initialPC,
                        __reg("a3") APTR finalPC, __reg("a6") struct ExecBase* SysBase);
 PATCH68K void   patchRemTask   (__reg("a1") struct Task* myTask, __reg("a6") struct ExecBase* SysBase);
+PATCH68K void   DefaultExitCode(void);
 PATCH68K struct MsgPort* patchCreateProc   (__reg("d1") STRPTR name, __reg("d2") LONG pri, __reg("d3") BPTR segList,
                        __reg("d4") LONG stackSize, __reg("a6") struct DosLibrary* DOSBase);
 PATCH68K struct Process* patchCreateNewProc(__reg("d1") struct TagItem* tags, __reg("a6") struct DosLibrary* DOSBase);

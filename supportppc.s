@@ -690,7 +690,7 @@ _FinalCalc:
 
         stw     r4,WAITTIME_UPPER(r8)
         stw     r5,WAITTIME_LOWER(r8)
-        mfctr   r9
+        mtctr   r9              #back as it came in, as 17.13b's WaitTime (ppcfunctions.p:9253, :9380); this was a second mfctr
         blr
 
 #********************************************************************************************

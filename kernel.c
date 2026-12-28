@@ -499,9 +499,10 @@ PPCKERNEL void Exception_Entry(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
              * LinkExcList (supportppc.c, one insert per entry of a
              * SetExcHandler) and RemExcHandler (functionsppc.c) put an entry
              * on pp_ReadyExc or pp_RemovedExc with myAddHeadPPC, in user mode
-             * with EE on, under pp_Mutex. As written, myAddHeadPPC points the
-             * list head at the new node BEFORE it sets the node's own links
-             * (functionsppc.c). pp_Mutex is a flag and not an interrupt mask:
+             * with EE on, under pp_Mutex. When this was written, myAddHeadPPC
+             * pointed the list head at the new node BEFORE it set the node's own
+             * links; since 28 Dec 2026 it sets them first (functionsppc.c), and
+             * this order stays. pp_Mutex is a flag and not an interrupt mask:
              * this arm tests it below, to keep a task switch away, after these
              * loops. So a decrementer that landed between those stores ran the
              * loops on a list whose head was a node with no links yet, and
@@ -1266,7 +1267,13 @@ PPCKERNEL void HandleMsgs(__reg("r3") struct PrivatePPCBase* PowerPCBase)
                 else
                 {
                     struct MsgPortPPC* myPort = myTask->tp_Msgport;
-                    if (myPort->mp_Semaphore.ssppc_SS.ss_QueueCount == -1)
+                    /*
+                     * NO PORT YET: an ID_END for a task whose ID_TPPC is still on
+                     * pp_NewTasks, from a program that ended right after an
+                     * asynchronous RunPPC (commonRemTask, support68k.c). DispatchPPC
+                     * sets tp_Msgport; the frame stays queued until then.
+                     */
+                    if ((myPort) && (myPort->mp_Semaphore.ssppc_SS.ss_QueueCount == -1))
                     {
                         RemovePPC((struct Node*)currMsg);
 
@@ -3567,6 +3574,26 @@ PPCKERNEL void CommonExcError(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
     struct MsgFrame* myFrame = KCreateMsgFramePPC(PowerPCBase);
     myFrame->mf_Identifier = ID_CRSH;
     KSendMsgFramePPC(PowerPCBase, myFrame);
+
+    /*
+     * THE 68k MIRROR IS TOLD (after a patch by Michal Schulz, 25 Dec 2026). The frame
+     * above goes to MasterControl, for the crash window. The mirror got nothing: the
+     * program that had called RunPPC waited in WaitForPPC for ever. ID_FAIL goes to the
+     * task's mirror port, if it has one: RunPPC and WaitForPPC return PPERR_MISCERR
+     * (functions68k.c), and a mirror that MasterControl made ends (MirrorTask,
+     * support68k.c). 17.13b sends 'CRSH' alone (setupppc.p:6606-6664): THIS DIVERGES.
+     * Test: tests/mirrorend.
+     */
+    struct MsgPort* mirrorPort = (crashTask) ? ((struct PrivateTask*)crashTask)->pt_MirrorPort : NULL;
+
+    if (mirrorPort)
+    {
+        struct MsgFrame* failFrame = KCreateMsgFramePPC(PowerPCBase);
+        failFrame->mf_Identifier = ID_FAIL;
+        failFrame->mf_MirrorPort = mirrorPort;
+        failFrame->mf_PPCTask    = crashTask;
+        KSendMsgFramePPC(PowerPCBase, failFrame);
+    }
 
     if (crashTask)          //C1: with no task there is nothing to tear down
     {

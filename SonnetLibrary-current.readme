@@ -224,6 +224,16 @@ What has changed since 17.16:
   are loaded, and files are read and written by PPC programs, by way of Amiga
   memory: the disk driver of that A1200 cannot use PPC memory, and no command
   could be loaded from its SCSI disk any more.
+- A PPC function that crashes no longer leaves its 68k program waiting for ever:
+  RunPPC() or WaitForPPC() returns PPERR_MISCERR, and the next RunPPC() works.
+- A program that ends with an asynchronous RunPPC() still out leaves no PPC task
+  behind, and an answer that comes later no longer goes to its deleted port.
+- RemTask() of another program that had used RunPPC() freed a signal of the
+  caller. A process added without a final PC ends itself, whatever is in a1.
+- FreeAllMem() frees the memory of the task that calls it (it did nothing).
+- A signal that comes while WaitPPC() goes to sleep wakes the task at once; it
+  could sleep on for a time slice. WaitTime() keeps the count register.
+- AddHeadPPC() and AddTailPPC() link the node before the list points at it.
 
 What has changed since 17.15:
 

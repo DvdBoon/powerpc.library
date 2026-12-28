@@ -224,6 +224,7 @@
 #define ID_DBGS                 0x44424753
 #define ID_DBGE                 0x44424745
 #define ID_CRSH                 0x43525348
+#define ID_FAIL                 0x4641494C      //to the 68k mirror of a PPC task that crashed
 #define ID_DNLL                 0x444E4C4C
 #define ID_XPPC                 0x58505043
 

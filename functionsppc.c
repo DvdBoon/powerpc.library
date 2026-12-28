@@ -879,6 +879,7 @@ PPCFUNCTION VOID myDeleteTaskPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase,
         struct MsgFrame* myFrame = CreateMsgFramePPC(PowerPCBase);
         myFrame->mf_Identifier = ID_END;
         myFrame->mf_MirrorPort = mirrorPort;
+        myFrame->mf_PPCTask = PPCtask;      //GortInt looks the mirror up by both (MirrorOfFrame, support68k.c)
         SendMsgFramePPC(PowerPCBase, myFrame);
     }
 
@@ -1439,11 +1440,18 @@ PPCFUNCTION VOID myInsertPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 
 PPCFUNCTION VOID myAddHeadPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct List* list, __reg("r5") struct Node* node)
 {
+	/*
+	 * THE NODE IS LINKED BEFORE THE LIST POINTS AT IT (Michal Schulz, 25 Dec 2026):
+	 * its own links first, the head pointer last. An exception that walks the
+	 * list forward sees the old list or the new one at every store, never the
+	 * new node with links it has not got yet. 17.13b (ppcfunctions.p:598-603)
+	 * and WarpOS (powerpc.p:10289-10295) store the head first: THIS DIVERGES.
+	 */
 	struct Node* succ = list->lh_Head;
-	list->lh_Head = node;
 	node->ln_Succ = succ;
 	node->ln_Pred = (struct Node*)list;
 	succ->ln_Pred = node;
+	list->lh_Head = node;
 
 	return;
 }
@@ -1456,11 +1464,12 @@ PPCFUNCTION VOID myAddHeadPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 
 PPCFUNCTION VOID myAddTailPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct List* list, __reg("r5") struct Node* node)
 {
+	/* as myAddHeadPPC: the node's own links first, so a backward walk meets no unlinked node */
 	struct Node* tailpred = list->lh_TailPred;
-	list->lh_TailPred = node;
 	node->ln_Succ = (struct Node*)&list->lh_Tail;
 	node->ln_Pred = tailpred;
 	tailpred->ln_Succ = node;
+	list->lh_TailPred = node;
 
 	return;
 }
@@ -1928,12 +1937,27 @@ PPCFUNCTION ULONG myWaitPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __re
 
 	while(!(maskSig = myTask->tp_Task.tc_SigRecvd & signals))
 	{
-		FreeMutexPPC((ULONG)&PowerPCBase->pp_Mutex);
+		/*
+		 * TS_CHANGING BEFORE THE MUTEX IS FREE. It was stored after it. The kernel
+		 * delivers signals only while the mutex is free (the two interrupt arms,
+		 * kernel.c), and it sets the running task TS_RUN with each one (HandleMsgs,
+		 * HandleDeferred and TaskCheck). A signal that came between the two stores
+		 * had its TS_RUN overwritten here, and SwitchPPC parked the task with the
+		 * signal already in tc_SigRecvd, until a later pass looked at the waiting
+		 * tasks, up to a 20 ms slice. Now the state is stored first: such a signal
+		 * finds TS_CHANGING and ends the wait. No switch can come while the mutex is
+		 * held: both arms leave before SwitchPPC. 17.13b has the gap
+		 * (ppcfunctions.p:7365-7370): THIS DIVERGES; WarpOS stores the state under
+		 * Forbid (powerpc.p:10894-10903): THIS MATCHES. Reported by Michal Schulz
+		 * (Emu68), 25 Dec 2026. Test: tests/latewake.
+		 */
 		myTask->tp_Task.tc_State = TS_CHANGING;
+		FreeMutexPPC((ULONG)&PowerPCBase->pp_Mutex);
 
 		CauseDECInterrupt(PowerPCBase);
 
-		while((volatile)myTask->tp_Task.tc_State != TS_RUN);
+		/* the ACCESS is volatile, as in CheckExcSignal since T5 (supportppc.c): a cast of the value asks for no new load */
+		while(*((volatile UBYTE*)&myTask->tp_Task.tc_State) != TS_RUN);
 
 		while(!(LockMutexPPC((volatile ULONG)&PowerPCBase->pp_Mutex)));
 
@@ -4999,8 +5023,25 @@ PPCFUNCTION VOID myResetPPC(void)
 *
 *********************************************************************************************/
 
+/*
+ * ALL MEMORY OF THE CALLING TASK, AT THE CALL (after a patch by Michal Schulz, 25 Dec
+ * 2026). This was an empty function, as in 17.13b (ppcfunctions.p:8476, "blr"): THIS
+ * DIVERGES. The autodoc: "Frees all memory which was allocated by the calling task"
+ * (powerpc.doc:1849). AllocVecPPC allocates from pools on the task's tp_TaskPools, and
+ * CreatePoolPPC lists its pools there too; WarpOS deletes every pool on that list
+ * (mm/mem.c:53-62): THIS MATCHES. At the end of a task Kryten does it (supportppc.c
+ * SystemStart), so this is for a task that goes on. Test: tests/freeallmem.
+ */
 PPCFUNCTION VOID myFreeAllMem(__reg("r3") struct PrivatePPCBase* PowerPCBase)
 {
+    struct poolHeader* currPool = (struct poolHeader*)PowerPCBase->pp_ThisPPCProc->tp_TaskPools.lh_Head;
+    struct poolHeader* nextPool;
+
+    while (nextPool = (struct poolHeader*)currPool->ph_Node.mln_Succ)
+    {
+        myDeletePoolPPC(PowerPCBase, currPool);     //takes it off the list too
+        currPool = nextPool;
+    }
     return;
 }
 
