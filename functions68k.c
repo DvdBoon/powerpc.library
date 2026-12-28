@@ -371,9 +371,7 @@ LIBFUNC68K LONG myCRunPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg(
     myFrame->mf_Arg[1]                  = thisTask->tc_SigAlloc;
     myFrame->mf_Arg[2]                  = (ULONG)thisTask;
 
-//    MyCopy((APTR)PPStruct, &myFrame->mf_PPCArgs, (sizeof(struct PPCArgs)/4)-1);
-
-    CopyMemQuick((APTR)PPStruct, (APTR)(&myFrame->mf_PPCArgs), sizeof(struct PPCArgs));
+    copyLongs(SysBase, (APTR)PPStruct, (APTR)(&myFrame->mf_PPCArgs), sizeof(struct PPCArgs));
     myFrame->mf_PPCArgs.PP_Stack = stackPP;     //the copy, or NULL: the PPC side reads its stack arguments here
 
     SendMsgFrame(PowerPCBase, myFrame);
@@ -602,7 +600,7 @@ LIBFUNC68K LONG myWaitForPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __r
                     /* not cleared: the copy below overwrites all 192 bytes (G1 D) */
                     struct MsgFrame* doneFrame = CreateMsgFrameNoClear(PowerPCBase);
 
-                    CopyMemQuick((APTR)myFrame, (APTR)doneFrame, sizeof(struct MsgFrame));
+                    copyLongs(SysBase, (APTR)myFrame, (APTR)doneFrame, sizeof(struct MsgFrame));
 
                     doneFrame->mf_Identifier = ID_DONE;
 
@@ -639,8 +637,6 @@ LIBFUNC68K LONG myWaitForPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __r
                     thisTask->tc_SigRecvd |= myFrame->mf_Signals;
                     myMirror->mt_PPCTask = myFrame->mf_PPCTask;
 
-                    //MyCopy(&myFrame->mf_PPCArgs, (APTR)PPStruct, (sizeof(struct PPCArgs)/4)-1);
-
                     /*
                      * THE REGISTERS ONLY, PP_Regs and PP_FRegs. The reply
                      * frame was zeroed and only they were filled in
@@ -653,8 +649,8 @@ LIBFUNC68K LONG myWaitForPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __r
                      * which made it; this is also the async callers' path,
                      * which have none.
                      */
-                    CopyMemQuick((APTR)(&myFrame->mf_PPCArgs.PP_Regs), (APTR)(&PPStruct->PP_Regs),
-                                 sizeof(PPStruct->PP_Regs) + sizeof(PPStruct->PP_FRegs));
+                    copyLongs(SysBase, (APTR)(&myFrame->mf_PPCArgs.PP_Regs), (APTR)(&PPStruct->PP_Regs),
+                              sizeof(PPStruct->PP_Regs) + sizeof(PPStruct->PP_FRegs));
                     FreeMsgFrame(PowerPCBase, myFrame);
                     return (PPERR_SUCCESS);
                 }

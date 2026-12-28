@@ -50,7 +50,8 @@ void kprintf(STRPTR format, ...);
 #define _LVOAllocMem            -198
 #define _LVOAddTask             -282
 #define _LVORemTask             -288
-#define _LVORead                -42     //NDK 3.9 fd/dos_lib.fd, as the four below; those are patched on an A1200 TX only
+#define _LVORead                -42     //NDK 3.9 fd/dos_lib.fd, as the five below;
+#define _LVOWrite               -48     //the four after this one are patched, on an A1200 TX only
 #define _LVOCreateProc          -138
 #define _LVOCreateNewProc       -498
 #define _LVORunCommand          -504
@@ -96,7 +97,7 @@ void   PrintCrtErr  (struct InternalConsts* myConsts, UBYTE* crterrtext);
 void   PrintError   (struct ExecBase* SysBase, UBYTE* errortext);
 void   MasterControl(void);
 void   Run68KCode   (__reg("a6") struct ExecBase* SysBase, __reg("a0") struct PPCArgs* PPStruct);
-void   Run68KCall   (struct ExecBase* SysBase, struct PPCArgs* args);     //Run68KCode, with an A1200 TX's buffer for Read()
+void   Run68KCall   (struct ExecBase* SysBase, struct PPCArgs* args);     //Run68KCode, with an A1200 TX's buffer for Read() and Write()
 void   commonRemTask(__reg("a1") struct Task* myTask, __reg("d0") ULONG flag, __reg("a6") struct ExecBase* SysBase);
 ULONG  ChangeStackRamLib(__reg("d0") ULONG size, __reg("a6")struct ExecBase* SysBase);
 
@@ -147,4 +148,5 @@ ULONG ZenInt(__reg("a1") APTR data, __reg("a5") APTR code);
 ULONG GortInt(__reg("a1") APTR data, __reg("a5") APTR code);
 
 VOID  MyCopy(__reg("a0") APTR source, __reg("a1") APTR destination, __reg("d0") ULONG size);
+VOID  copyLongs(struct ExecBase* SysBase, APTR source, APTR destination, ULONG size);
 VOID  GetClock(__reg("a0") ULONG memory);

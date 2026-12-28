@@ -17,7 +17,7 @@ What is needed:
 - Amiga with Zorro III/PCI slots.
 - Elbox Mediator 3000Di/4000Di with 3.3V rail.
 - A1200: Elbox Mediator 1200 TX, with openpci.library 40.10 or higher and
-  mmu.library 46 or higher (17.17+). Not tested yet. No other A1200 boards.
+  mmu.library 46 or higher (17.17+). No other A1200 boards.
 - Prometheus PCI Zorro III bridge with FireStorm upgrade (17.14).
 - 68040 or better.
 - A Radeon 92xx, 3DFX Voodoo3/4/5 or Permedia2 card (prometheus/17.14)
@@ -226,10 +226,14 @@ What has changed since 17.16:
 - Harrier: the card stays off the PCI bus while its memory windows are set, so
   that none of them lies on another card for a moment (tested with
   openpci.library and prometheus.library, NOT with pci.library).
-- A1200 with a Mediator 1200 TX, only through openpci.library (NOT tested yet).
+- A1200 with a Mediator 1200 TX, only through openpci.library (tested on one
+  A1200, with a K1 or PCI M1).
   Leave VirtualMapping on in ENVARC:PCI-Configuration and give the PPC card no
   SetPri line there: the graphics card can then end up without an address.
-  Stacks and task structures of processes are kept in Amiga memory.
+  Stacks and task structures of processes are kept in Amiga memory. Programs
+  are loaded, and files are read and written by PPC programs, by way of Amiga
+  memory: the disk driver of that A1200 cannot use PPC memory, and no command
+  could be loaded from its SCSI disk any more.
 
 What has changed since 17.15:
 

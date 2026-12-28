@@ -690,19 +690,47 @@ PATCH68K LONG patchSystemTagList(__reg("d1") STRPTR command, __reg("d2") struct 
 }
 
 /*
- * EVERY 68k CALL THE PPC MAKES WITH Run68K comes through here. On an A1200 TX a
- * dos.library Read() into PPC memory goes by way of a buffer in Amiga memory: the
- * disk's driver fills it, and then the 68k copies it to its place.
+ * RunPPC's COPIES between the caller's PPCArgs and a message frame, and from one
+ * frame to another: `size` bytes, a multiple of 4. A frame is in PPC memory and the
+ * PPCArgs can be. On an A1200 TX the 68k reaches that through windows that
+ * openpci.library moves when an access misses, and an instruction that reads and
+ * writes memory needs its source and its destination in reach at once. So there every
+ * longword goes through a register (MyCopy, functions68k.s) and an access needs one
+ * place at a time.
  *
- * 17.13b does this too (powerpc.s:3991-4024, :4053-4064). DIVERGES: it buffers a
- * call at offset -42 of any library, keeps the one buffer of all tasks in a global,
+ * On an A1200 TX this MATCHES 17.13b, which copies like that on every machine
+ * (powerpc.s:3795-3797, :3909-3911, :4087). Everywhere else it is exec's
+ * CopyMemQuick, as in 17.15. A precaution: no fault was seen from it.
+ */
+void copyLongs(struct ExecBase* SysBase, APTR source, APTR destination, ULONG size)
+{
+    if (a1200Mediator)
+    {
+        MyCopy(source, destination, (size / 4) - 1);
+    }
+    else
+    {
+        CopyMemQuick(source, destination, size);
+    }
+}
+
+/*
+ * EVERY 68k CALL THE PPC MAKES WITH Run68K comes through here. On an A1200 TX a
+ * dos.library Read() into PPC memory and a Write() from it go by way of a buffer in
+ * Amiga memory: the disk's driver uses that, and the 68k copies.
+ *
+ * 17.13b does this for Read() (powerpc.s:3991-4024, :4053-4064). DIVERGES: it buffers
+ * a call at offset -42 of any library, keeps the one buffer of all tasks in a global,
  * does not test the allocation, copies the full size after a short read, and
- * leaves the buffer's address in the d2 the PPC gets back. Without Amiga memory for
- * the buffer the read goes straight to its place, as on every other machine.
+ * leaves the buffer's address in the d2 the PPC gets back; Write() it leaves as it
+ * is. Without Amiga memory for the buffer the call goes straight to PPC memory, as
+ * on every other machine.
  */
 void Run68KCall(struct ExecBase* SysBase, struct PPCArgs* args)
 {
-    if ((a1200Mediator) && (args->PP_Code == (APTR)myPPCBase->PPC_DosLib) && (args->PP_Offset == _LVORead))
+    LONG offset = args->PP_Offset;
+
+    if ((a1200Mediator) && (args->PP_Code == (APTR)myPPCBase->PPC_DosLib) && ((offset == _LVORead) || (offset == _LVOWrite)))
     {
         ULONG place = args->PP_Regs[2];         //d2
         LONG  size  = (LONG)args->PP_Regs[3];   //d3
@@ -718,12 +746,16 @@ void Run68KCall(struct ExecBase* SysBase, struct PPCArgs* args)
             {
                 LONG done;
 
+                if (offset == _LVOWrite)
+                {
+                    CopyMem((APTR)place, buffer, size);
+                }
                 args->PP_Regs[2] = (ULONG)buffer;
                 Run68KCode(SysBase, args);
                 args->PP_Regs[2] = place;
 
                 done = (LONG)args->PP_Regs[0];
-                if ((done > 0) && (done <= size))
+                if ((offset == _LVORead) && (done > 0) && (done <= size))
                 {
                     CopyMem(buffer, (APTR)place, done);
                 }
@@ -785,7 +817,7 @@ PATCH68K APTR patchAllocMem(__reg("d0") ULONG byteSize, __reg("d1") ULONG attrib
 
     struct Task* myTask = SysBase->ThisTask;
 
-    if (myTask->tc_Flags & TF_WARN)             //a stack, a task structure or a Read() buffer on an A1200 TX
+    if (myTask->tc_Flags & TF_WARN)             //a stack, a task structure or a Read()/Write() buffer on an A1200 TX
     {
         return ((*AllocMem_ptr)(byteSize, attributes, SysBase));
     }
@@ -900,13 +932,186 @@ PATCH68K APTR patchAllocMem(__reg("d0") ULONG byteSize, __reg("d1") ULONG attrib
 *
 *********************************************************************************************/
 
+/*
+ * AN A1200 TX: THE DISK FILLS AMIGA MEMORY ONLY (24 Dec 2026; the user, for someone with
+ * an A1200 TX: "after opening the powerpc.library, any following command does not want to
+ * run, not even 68k ones", with another error each time; then "go, make the fix"). The
+ * addresses of the PPC memory exist there only for the 68k, by way of its MMU and two
+ * small windows ("A1200 TX", above), and the loader let dos read a program straight into
+ * them. In two parts, both on an A1200 TX only:
+ *
+ *  - loaderRead: what InternalLoadSeg wants in PPC memory is read into a buffer in Amiga
+ *    memory, and the 68k copies it from there, as Run68KCall does for the PPC's Read();
+ *  - namesInFile: a file is searched for the names BEFORE it is loaded. Without one it is
+ *    marked and dos loads it, so a 68k program never goes through PPC memory. Before
+ *    this it did so once, and when that load failed it was never marked, so it did so
+ *    every time (17.13b: the same, powerpc.s:3411). A file with a name in it is loaded
+ *    and then searched as on every other machine: the name can lie in a part of the file
+ *    that is not loaded, a symbol for one.
+ *
+ * 17.13b: DIVERGES in both, it reads straight and searches after loading, on an A1200 too
+ * (InternalRead, powerpc.s:3490; FindPower, :3426). tests/a1200tx.c.
+ */
+#define LOAD_BUFFER     32768
+#define LOAD_KEEP       16      //in front of the buffer: the end of the part before, for a name that lies across two parts
+#define LOAD_NAMEMAX    15      //the longest of the names, "powerpc.library"
+
+/* Amiga memory, never PPC memory: when the fast memory is used up exec would give that too. FreeVec it. */
+static APTR allocAmiga(struct ExecBase* SysBase, ULONG size)
+{
+    UBYTE oldFlags = swapTaskFlags(SysBase, TF_WARN, TF_WARN);
+    APTR  block    = AllocVec(size, MEMF_PUBLIC);
+
+    if ((block) && (TypeOfMem(block) & MEMF_PPC))
+    {
+        FreeVec(block);
+        block = AllocVec(size, MEMF_PUBLIC | MEMF_CHIP);
+    }
+
+    swapTaskFlags(SysBase, TF_WARN, oldFlags);
+
+    return block;
+}
+
+/* Read() into PPC memory by way of Amiga memory; the same results as Read() */
+static LONG loaderRead(struct ExecBase* SysBase, struct DosLibrary* DOSBase, BPTR file, UBYTE* place, LONG length)
+{
+    LONG   part   = (length < LOAD_BUFFER) ? length : LOAD_BUFFER;
+    LONG   done   = 0;
+    UBYTE* buffer = (UBYTE*)allocAmiga(SysBase, part);
+
+    if (!(buffer))
+    {
+        SetIoErr(ERROR_NO_FREE_STORE);
+        return -1;
+    }
+
+    while (done < length)
+    {
+        LONG wanted = length - done;
+        LONG got;
+
+        if (wanted > part)
+        {
+            wanted = part;
+        }
+
+        got = Read(file, buffer, wanted);
+
+        if (got < 0)
+        {
+            done = -1;
+            break;
+        }
+        if (!(got))                             //the end of the file
+        {
+            break;
+        }
+
+        CopyMem(buffer, place + done, got);
+        done += got;
+    }
+
+    FreeVec(buffer);
+
+    return done;
+}
+
+/* is this name at this place, with left bytes to go? */
+static BOOL nameHere(UBYTE* place, LONG left, UBYTE* name)
+{
+    while (*name)
+    {
+        if ((!(left)) || (*place != *name))
+        {
+            return FALSE;
+        }
+        place++;
+        name++;
+        left--;
+    }
+    return TRUE;
+}
+
+/*
+ * FALSE for a program file that has none of the names myLoader looks for. TRUE when it
+ * has one, and also when that cannot be told (no program file, a read error, no memory):
+ * myLoader then goes on as on every other machine, and reports what is wrong.
+ */
+static BOOL namesInFile(struct ExecBase* SysBase, struct DosLibrary* DOSBase, BPTR file)
+{
+    UBYTE* buffer = (UBYTE*)allocAmiga(SysBase, LOAD_KEEP + LOAD_BUFFER);
+    UBYTE* data   = buffer + LOAD_KEEP;
+    LONG   kept   = 0;
+    LONG   got;
+    BOOL   first  = TRUE;
+    BOOL   found  = FALSE;
+
+    if (!(buffer))
+    {
+        return TRUE;
+    }
+
+    while ((!(found)) && ((got = Read(file, data, LOAD_BUFFER)) > 0))
+    {
+        UBYTE* place = data - kept;
+        LONG   left  = got + kept;
+        LONG   i;
+
+        if (first)
+        {
+            if ((got < 4) || (*((ULONG*)data) != HUNK_HEADER))
+            {
+                break;                          //first stays TRUE: no program file
+            }
+            first = FALSE;
+        }
+
+        while (left)
+        {
+            UBYTE letter = *place;
+
+            if ((letter == 'R') || (letter == 'p') || (letter == 'A'))
+            {
+                if ((nameHere(place, left, (UBYTE*)"RACE")) || (nameHere(place, left, powerlib)) ||
+                    (nameHere(place, left, ppclib)) || (nameHere(place, left, ampname)))
+                {
+                    found = TRUE;
+                    break;
+                }
+            }
+            place++;
+            left--;
+        }
+
+        left = got + kept;                      //the end of this part, in front of the next one
+        kept = (left < (LOAD_NAMEMAX - 1)) ? left : (LOAD_NAMEMAX - 1);
+        for (i = 0; i < kept; i++)
+        {
+            data[i - kept] = data[got - kept + i];
+        }
+    }
+
+    FreeVec(buffer);
+
+    return (BOOL)((found) || (first) || (got < 0));
+}
+
 LONG ReadFunc(__reg("d1") BPTR readhandle, __reg("d2") APTR buffer, __reg("d3") LONG length, __reg("a6") struct DosLibrary* DOSBase)
 {
     LONG result;
+    struct ExecBase* SysBase = mySysBase;
 
     ULONG* myBuffer = (ULONG*)buffer;
 
-    result = Read(readhandle, buffer, length);
+    if ((a1200Mediator) && (length > 0) && (TypeOfMem(buffer) & MEMF_PPC))
+    {
+        result = loaderRead(SysBase, DOSBase, readhandle, (UBYTE*)buffer, length);
+    }
+    else
+    {
+        result = Read(readhandle, buffer, length);
+    }
 
     if (!(myPPCBase->PPC_Flags & LIB_FLAGPPC_DHP))
     {
@@ -1024,6 +1229,21 @@ BPTR myLoader(STRPTR name) // -1 = try normal 0 = fail
                 }
                 else
                 {
+                    if ((a1200Mediator) && (!(myProt & 0x10000)))       //an A1200 TX, a file without a mark
+                    {
+                        if (!(namesInFile(SysBase, DOSBase, myLock)))
+                        {
+                            Close(myLock);
+                            SetProtection(name, myProt | 0x20000);
+                            return -1;
+                        }
+                        if (Seek(myLock, 0, OFFSET_BEGINNING) == -1)
+                        {
+                            Close(myLock);
+                            return -1;
+                        }
+                    }
+
                     SysBase->ThisTask->tc_Flags |= TF_PPC;
                     myFuncTable.ReadFunc  = (APTR)&ReadFunc;
                     myFuncTable.AllocFunc = (APTR)&AllocFunc;
@@ -1364,7 +1584,7 @@ FUNC68K void MirrorTask(void)
                 /* not cleared: the copy below overwrites all 192 bytes (G1 D) */
                 struct MsgFrame* doneFrame = CreateMsgFrameNoClear(PowerPCBase);
 
-                CopyMemQuick((APTR)myFrame, (APTR)doneFrame, sizeof(struct MsgFrame));
+                copyLongs(SysBase, (APTR)myFrame, (APTR)doneFrame, sizeof(struct MsgFrame));
 
                 doneFrame->mf_Identifier = ID_DONE;
 

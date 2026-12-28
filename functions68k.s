@@ -37,7 +37,10 @@ FUNC_CNT	SET	   FUNC_CNT-6  * Standard offset-6 bytes each
 
 ;********************************************************************************************
 
-_MyCopy     move.l (a0)+,(a1)+
+;d0 = longwords - 1. A read and then a write, never both in one instruction: see copyLongs
+;(support68k.c). 17.13b's loops do the same (powerpc.s:3795-3797, :3909-3911, :4087).
+_MyCopy     move.l (a0)+,d1
+            move.l d1,(a1)+
             dbf d0,_MyCopy
             rts
 
