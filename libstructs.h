@@ -262,8 +262,8 @@ UBYTE                       pp_CacheDState;
 UBYTE                       pp_CacheDLockState;
 /*
  * pp_FlagReschedule: set by anything that changes the run queue materially,
- * consumed by CPUStats, which treats it as "recompute the load figures on this
- * tick rather than waiting for pp_BusyCounter to expire". FIXES.md item 17 --
+ * cleared by CPUStats. Until 28 Dec 2026 that also recomputed the load figures
+ * on this tick (why not any more: CPUStats, kernel.c). FIXES.md item 17 --
  * it used to be written at four places and read at none.
  *
  * HOW IT MAPS ONTO THE ORIGINAL. There the trigger is a TIMEBASE DEADLINE
@@ -271,10 +271,10 @@ UBYTE                       pp_CacheDLockState;
  * calls ReSchedule when due, and re-arms to now + RESCH_TICKS (2500000, about
  * 150 ms; powerpc.p:21-23). CPUStats is already a port of ReSchedule's
  * .calcload loop -- the same tp_Activity, tp_Busy and tp_CPUusage formulas and
- * the same systemLoad/cpuLoad accumulation -- and already periodic, gated by
- * pp_BusyCounter = 25, which at a 20 ms quantum is every 500 ms. So the
- * deadline exists here as a tick counter, and the flag is the "sooner than
- * that" signal, matching the original's shorter RESCH_DEFAULT of about 6 ms.
+ * the same systemLoad/cpuLoad accumulation -- and periodic by time as there:
+ * 150 ms after pp_StartTBL, when pp_BusyCounter is set to 0. Until 28 Dec 2026
+ * pp_BusyCounter counted 25 exceptions, which could pass within one time slice
+ * (CPUStats, kernel.c).
  *
  * THAT SECOND PASS IS NOW IMPLEMENTED -- this comment used to end "writes
  * none of them, giving every task the same fixed pp_StdQuantum", which was
@@ -284,7 +284,7 @@ UBYTE                       pp_CacheDLockState;
  * prirule.h for the rule and for how the two base fields below were found to
  * be named for the opposite of what they hold.
  */
-UBYTE                       pp_FlagReschedule;      //read by CPUStats
+UBYTE                       pp_FlagReschedule;      //cleared by CPUStats
 UBYTE                       pp_FlagForbid;
 UBYTE                       pp_FlagWait;
 UBYTE                       pp_FlagPortInUse;  //for nt_IntPort....not used

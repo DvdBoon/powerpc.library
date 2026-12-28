@@ -2090,27 +2090,41 @@ PPCKERNEL VOID CPUStats(__reg("r3") struct PrivatePPCBase* PowerPCBase)
      * pp_FlagReschedule, FIXES.md item 17: four sites set it when the run
      * queue changes materially -- CreateTaskPPC inserting a ready task,
      * DeleteTaskPPC, SignalPPC waking a task that becomes top of the ready
-     * list, and supportppc.c's task halt. It means "recompute now, do not wait
-     * for the period", so it collapses the counter and is cleared once
-     * consumed.
+     * list, and supportppc.c's task halt. IT IS ONLY CLEARED HERE. The sites
+     * call CauseDECInterrupt, which makes the kernel look for a switch at
+     * once, and that is all WarpOS does there: PPC_SCHEDULE skips the "is it
+     * time" test (powerpc.p:4416-4420, set at :9342 and :10848).
      *
-     * This is the reader the field never had. It corresponds to the original
-     * running its rescheduler on the shorter RESCH_DEFAULT deadline, about
-     * 6 ms, rather than the usual RESCH_TICKS of about 150 ms.
+     * Until 28 Dec 2026 it also set pp_BusyCounter to 0, so that the block
+     * below ran at once. That block sets tp_Elapsed to 0: two tasks that kept
+     * signalling each other never used up a slice and left a third task 2 %
+     * of the processor (measured). WarpOS keeps its 150 ms: PPC_RESCH_TBL is
+     * stored at :910 and :4462 only. RESCH_DEFAULT, about 6 ms, is the base of
+     * a task's slice (:5550-5569), not an earlier deadline, as was said here.
      */
-    if ((PowerPCBase->pp_FlagReschedule) && (PowerPCBase->pp_ThisPPCProc))
+    PowerPCBase->pp_FlagReschedule = 0;
+
+    /*
+     * BY TIME, EVERY 150 ms, as WarpOS (PPC_RESCH_TBL and RESCH_TICKS, powerpc.p:4440-4462).
+     * It was every 25 exceptions. The block below sets tp_Elapsed to 0, so a task that made
+     * 25 exceptions within its time slice never used the slice up: a loop around SetTaskPriPPC
+     * or WaitTime(0, 1) makes one every 5 us, had its slice wiped every 123 us, took no decay,
+     * and kept every ready task of its own priority waiting for as long as it looped (measured
+     * 28 Dec 2026). pp_StdQuantum is 20 ms on every board.
+     *
+     * THE FIRST TIME IS WHEN A TASK RUNS. The figures describe tasks competing for the CPU,
+     * and running the block during init crashed the library (Task 0x0 at _CommonExcHandler
+     * +0x10C, FIXES.md item 17).
+     */
+    if (PowerPCBase->pp_StartTBL)
     {
-        /*
-         * ONLY ONCE THERE IS A RUNNING TASK. pp_BusyCounter == 0 is what gates
-         * the expensive block below -- the walk of pp_AllTasks -- and before
-         * this reader existed that block ran once every 25 ticks, so init
-         * finished before it first fired. Consuming the flag during init
-         * forced it immediately and the library CRASHED DURING INIT, reported
-         * as Task 0x0 at _CommonExcHandler+0x10C. The figures describe tasks
-         * competing for the CPU, so there is nothing to compute before one is
-         * running. FIXES.md item 17.
-         */
-        PowerPCBase->pp_FlagReschedule = 0;
+        if ((currentTBL - PowerPCBase->pp_StartTBL) >= ((PowerPCBase->pp_StdQuantum / 2) * 15))
+        {
+            PowerPCBase->pp_BusyCounter = 0;
+        }
+    }
+    else if (PowerPCBase->pp_ThisPPCProc)
+    {
         PowerPCBase->pp_BusyCounter = 0;
     }
 
@@ -2494,13 +2508,10 @@ PPCKERNEL VOID CPUStats(__reg("r3") struct PrivatePPCBase* PowerPCBase)
 
         if (!(PowerPCBase->pp_BusyCounter))
         {
-            PowerPCBase->pp_BusyCounter = 25;
+            PowerPCBase->pp_BusyCounter = 1;        //not due; 0 is due, set above
             PowerPCBase->pp_SystemLoad = systemLoad;
             PowerPCBase->pp_CPULoad = cpuLoad;
         }
-
-        PowerPCBase->pp_BusyCounter -= 1;
-
     }
     return;
 }
