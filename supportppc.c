@@ -421,11 +421,12 @@ PPCFUNCTION ULONG CheckExcSignal(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 
 /********************************************************************************************
 *
-*        APTR = AllocatePPC(struct Library*, struct MemHeader*, ULONG byteSize)
+*        APTR = AllocatePPC(struct Library*, struct MemHeader*, ULONG byteSize, ULONG flags)
 *
 *********************************************************************************************/
 
-PPCFUNCTION APTR AllocatePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MemHeader* memHeader, __reg("r5") ULONG byteSize)
+PPCFUNCTION APTR AllocatePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MemHeader* memHeader, __reg("r5") ULONG byteSize,
+                             __reg("r6") ULONG flags)
 {
     struct DebugArgs args;
     args.db_Function = 66 | (2<<8) | (1<<16) | (3<<17);
@@ -466,10 +467,28 @@ PPCFUNCTION APTR AllocatePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
             {
                 memHeader->mh_Free -= byteSize;
 
-                UBYTE* buffer = (APTR)currChunk;
-                for (int i=0; i < byteSize; i++)
+                /*
+                 * CLEARED ONLY WHEN THE POOL HAS MEMF_CLEAR, a line at a time.
+                 * This cleared every block, byte by byte, as 17.13b does
+                 * (ppcfunctions.p:7074-7078): 4.0 ns a byte on an 800 MHz G3.
+                 * MATCHES WarpOS (warpos/warpos/mm/pool.c:146-147) in when. A
+                 * chunk used before holds old data, so the clearing cannot be
+                 * left to AllocVec32. The flags are the pool's: mh_Attributes
+                 * is a UWORD and MEMF_CLEAR is bit 16. The block starts on a
+                 * 32-byte boundary (AllocVec32, and MemHeader is 32 bytes) and
+                 * byteSize is a multiple of 32 (above), so dcbz touches nothing
+                 * else.
+                 */
+                if (flags & MEMF_CLEAR)
                 {
-                    buffer[i] = 0;
+                    ULONG line = (ULONG)currChunk;
+                    ULONG lineEnd = line + byteSize;
+
+                    while (line < lineEnd)
+                    {
+                        dZero(line);
+                        line += 32;
+                    }
                 }
             }
         }

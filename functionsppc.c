@@ -4430,7 +4430,7 @@ PPCFUNCTION APTR myAllocPooledPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase
         }
         if (puddle)
         {
-            if (!(mem = AllocatePPC(PowerPCBase, puddle, size + 32)))
+            if (!(mem = AllocatePPC(PowerPCBase, puddle, size + 32, myHeader->ph_Requirements)))
             {
                 myAddHeadPPC(PowerPCBase, (struct List*)&myHeader->ph_PuddleList, (struct Node*)puddle);
 
@@ -4445,7 +4445,7 @@ PPCFUNCTION APTR myAllocPooledPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase
                     startPuddle->mc_Bytes = myHeader->ph_PuddleSize;
                     puddle->mh_Free = myHeader->ph_PuddleSize;
                     puddle->mh_Upper = (APTR)((ULONG)startPuddle + myHeader->ph_PuddleSize);
-                    mem = AllocatePPC(PowerPCBase, puddle, size + 32);
+                    mem = AllocatePPC(PowerPCBase, puddle, size + 32, myHeader->ph_Requirements);
                  }
             }
             if (puddle)

@@ -128,6 +128,7 @@ void  HaltError(ULONG)                     = "\tmr\tr0,r3\n\t.long\t0\n";
 void  dFlush(ULONG address)               = "\tdcbf\tr0,r3\n";
 void  iInval(ULONG address)               = "\ticbi\tr0,r3\n";
 void  dInval(ULONG address)               = "\tdcbi\tr0,r3\n";
+void  dZero(ULONG address)                = "\tdcbz\tr0,r3\n";    //clears the whole 32-byte line
 ULONG getL2State(void)                    = "\tmfl2cr\tr3\n";
 void  setL2State(ULONG value)             = "\tmtl2cr\tr3\n\tsync\n";
 void  sync(void)                          = "\tsync\n";
@@ -411,7 +412,7 @@ ULONG DoAlign(struct iframe* iframe, ULONG SRR0);
 ULONG DoDataStore(struct iframe* iframe, ULONG SRR0, struct DataMsg* data);
 ULONG FinDataStore(ULONG value, struct iframe* iframe, ULONG SRR0, struct DataMsg* data);
 VOID SwapStack(ULONG oldspupper, ULONG newspupper);
-APTR AllocatePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MemHeader* memHeader, __r5 ULONG byteSize);
+APTR AllocatePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MemHeader* memHeader, __r5 ULONG byteSize, __r6 ULONG flags);
 VOID DeallocatePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MemHeader* memHeader, __r5 APTR memoryBlock, __r6 ULONG byteSize);
 VOID PerformPad(__r3 struct RDFData* rdfData, __r4 ULONG flag, __r5 APTR (*putchproc)(), __r6 LONG prependNum);
 VOID MakeHex(__r3 struct RDFData* rdfData, __r4 ULONG flag, __r5 LONG value);
