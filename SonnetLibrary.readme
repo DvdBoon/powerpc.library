@@ -244,6 +244,10 @@ What has changed since 17.16:
 - A signal that comes while WaitPPC() goes to sleep wakes the task at once; it
   could sleep on for a time slice. WaitTime() keeps the count register.
 - AddHeadPPC() and AddTailPPC() link the node before the list points at it.
+- A PPC program that frees memory of a pool twice no longer stops all others
+  from allocating PPC memory. One requester names the task and says that the
+  memory is already free; it said that the PPC had run out of memory. The
+  exception window does not open for it. Large blocks are not checked.
 
 What has changed since 17.15:
 

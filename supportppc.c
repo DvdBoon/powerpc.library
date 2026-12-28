@@ -502,11 +502,14 @@ PPCFUNCTION APTR AllocatePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 
 /********************************************************************************************
 *
-*        VOID DeallocatePPC(struct Library*, struct MemHeader*, APTR, ULONG)
+*        ULONG = DeallocatePPC(struct Library*, struct MemHeader*, APTR, ULONG)
+*
+*        0, or ERR_EMEM for a block that is free already, in whole or in part. The free list
+*        is unchanged then.
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID DeallocatePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MemHeader* memHeader,
+PPCFUNCTION ULONG DeallocatePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MemHeader* memHeader,
                    __reg("r5") APTR memoryBlock, __reg("r6") ULONG byteSize)
 {
 	struct DebugArgs args;
@@ -541,16 +544,26 @@ PPCFUNCTION VOID DeallocatePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
             {
                 currChunk = currChunk->mc_Next;
             }
-            if (currChunk->mc_Next == testChunk)
+            /*
+             * THE CALLER STOPS THE TASK, NOT THIS FUNCTION. It was HaltError here, with
+             * pp_SemMemory held (myFreePooledPPC): the task was removed as its owner, and
+             * every later pool call, Kryten's DeletePoolPPC with them, waited for ever.
+             * All three tests come before the first write now, so the list is whole when
+             * the caller lets go of the semaphore. The one for the chunk above came after
+             * the block had been linked. 17.13b halts here too, semaphore held
+             * (ppcfunctions.p:7194-7198, :7278): THIS DIVERGES. WarpOS tests none of it
+             * (warpos/warpos/mm/pool.c:178-246). Test: tests/doublefree.
+             */
+            if ((currChunk->mc_Next) && ((ULONG)currChunk->mc_Next < (ULONG)testChunk + freeSize))
             {
-                HaltError(ERR_EMEM);
+                return ERR_EMEM;
             }
 
             if ((currChunk != (struct MemChunk*)&memHeader->mh_First) && ((ULONG)testChunk <= currChunk->mc_Bytes + (ULONG)currChunk))
             {
                 if ((ULONG)testChunk < currChunk->mc_Bytes + (ULONG)currChunk)
                 {
-                    HaltError(ERR_EMEM);
+                    return ERR_EMEM;
                 }
                 currChunk->mc_Bytes += freeSize;
                 testChunk = currChunk;
@@ -566,11 +579,7 @@ PPCFUNCTION VOID DeallocatePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
 	
             if (nextChunk)
 	        {
-		        if ((ULONG)nextChunk < (ULONG)(testChunk) + testChunk->mc_Bytes)
-		        {
-                    HaltError(ERR_EMEM);
-		        }
-		        else if ((ULONG)nextChunk == (ULONG)(testChunk) + testChunk->mc_Bytes)
+		        if ((ULONG)nextChunk == (ULONG)(testChunk) + testChunk->mc_Bytes)
 		        {
 			        testChunk->mc_Next = nextChunk->mc_Next;
 			        testChunk->mc_Bytes = nextChunk->mc_Bytes + testChunk->mc_Bytes;
@@ -579,7 +588,7 @@ PPCFUNCTION VOID DeallocatePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
 	        memHeader->mh_Free += freeSize;
         }
     }
-	return;
+	return 0;
 }
 
 /********************************************************************************************

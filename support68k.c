@@ -1946,6 +1946,24 @@ FUNC68K void MasterControl(void)
 					{
                         struct DosLibrary* DOSBase = PowerPCBase->pp_PowerPCBase.PPC_DosLib;
 						FreeMsgFrame(PowerPCBase, myFrame);
+
+                        /*
+                         * MEMORY FREED TWICE: ONE REQUESTER WITH THE TASK'S NAME, NO WINDOW.
+                         * FreePooledPPC stops the task itself (HaltError, functionsppc.c), so the
+                         * SRR0 and LR in the window are addresses in this library. The name is
+                         * what helps, and only the window had it. With no name (no task, see
+                         * CommonExcError) the window opens as before. 17.13b opens its window for
+                         * every crash and then this requester, without a name (powerpc.s:2232-2281):
+                         * THIS DIVERGES. Test: tests/doublefree.
+                         */
+                        ULONG* crashData = (ULONG*)(PowerPCBase->pp_PPCMemBase + (ULONG)(FIFO_END + 0x100));
+                        if ((crashData[19] == ERR_EMEM) && (crashData[0]))      //r0 and the task's name
+                        {
+                            D(("%s freed memory that is already free\n", crashData[0]));
+                            PrintErrorArgs(SysBase, "%s freed memory that is already free.\nThis PPC task was stopped.", (APTR)crashData);
+                            break;
+                        }
+
 						BPTR excWindow;
 						if (!(excWindow = Open("CON:0/20/680/250/PowerPC Exception/AUTO/CLOSE/WAIT/INACTIVE", MODE_NEWFILE)))
 						{
@@ -1985,8 +2003,8 @@ FUNC68K void MasterControl(void)
 							}
 							case ERR_EMEM:
 							{
-								PrintError(SysBase, "PPC CPU ran out of memory");
-                                D(("PPC CPU ran out of memory\n"));
+								PrintError(SysBase, "PPC program freed memory that is already free");
+                                D(("PPC program freed memory that is already free\n"));
 								break;
 							}
 							case ERR_ECOR:

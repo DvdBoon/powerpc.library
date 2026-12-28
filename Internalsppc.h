@@ -413,7 +413,7 @@ ULONG DoDataStore(struct iframe* iframe, ULONG SRR0, struct DataMsg* data);
 ULONG FinDataStore(ULONG value, struct iframe* iframe, ULONG SRR0, struct DataMsg* data);
 VOID SwapStack(ULONG oldspupper, ULONG newspupper);
 APTR AllocatePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MemHeader* memHeader, __r5 ULONG byteSize, __r6 ULONG flags);
-VOID DeallocatePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MemHeader* memHeader, __r5 APTR memoryBlock, __r6 ULONG byteSize);
+ULONG DeallocatePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MemHeader* memHeader, __r5 APTR memoryBlock, __r6 ULONG byteSize);
 VOID PerformPad(__r3 struct RDFData* rdfData, __r4 ULONG flag, __r5 APTR (*putchproc)(), __r6 LONG prependNum);
 VOID MakeHex(__r3 struct RDFData* rdfData, __r4 ULONG flag, __r5 LONG value);
 VOID MakeDecimal(__r3 struct RDFData* rdfData, __r4 BOOL sign, __r5 LONG value);

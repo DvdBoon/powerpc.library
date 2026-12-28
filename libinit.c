@@ -4098,6 +4098,12 @@ void PrintCrtErr(struct InternalConsts* myConsts, UBYTE* crterrtext)
 
 void PrintError(struct ExecBase* SysBase, UBYTE* errortext)
 {
+    PrintErrorArgs(SysBase, errortext, NULL);
+    return;
+}
+
+void PrintErrorArgs(struct ExecBase* SysBase, UBYTE* errortext, APTR args)
+{
     struct IntuitionBase* IntuitionBase;
     struct EasyStruct MyReq =
         {
@@ -4114,7 +4120,7 @@ void PrintError(struct ExecBase* SysBase, UBYTE* errortext)
         return;
     }
 
-    EasyRequestArgs(NULL, &MyReq, NULL, 0L);
+    EasyRequestArgs(NULL, &MyReq, NULL, args);
 
     CloseLibrary((struct Library*)IntuitionBase);
 

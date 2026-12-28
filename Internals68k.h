@@ -96,6 +96,7 @@ void   getENVs      (struct InternalConsts* myConsts);
 ULONG  findRadeonMem(struct InternalConsts* myConsts, ULONG* usable);
 void   PrintCrtErr  (struct InternalConsts* myConsts, UBYTE* crterrtext);
 void   PrintError   (struct ExecBase* SysBase, UBYTE* errortext);
+void   PrintErrorArgs(struct ExecBase* SysBase, UBYTE* errortext, APTR args);     //PrintError, args for the %s and %ld in the text
 void   MasterControl(void);
 void   Run68KCode   (__reg("a6") struct ExecBase* SysBase, __reg("a0") struct PPCArgs* PPStruct);
 void   Run68KCall   (struct ExecBase* SysBase, struct PPCArgs* args);     //Run68KCode, with an A1200 TX's buffer for Read() and Write()
