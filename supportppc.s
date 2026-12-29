@@ -18,7 +18,7 @@
 ## OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 ## SOFTWARE.
 
-.include    constantsppc.i
+.include    "constantsppc.i"
 
 #********************************************************************************************
 
@@ -28,7 +28,7 @@
 
 #********************************************************************************************
 
-.section "functions","acrx"
+.section functions,"ax"
 
 #********************************************************************************************
 #
@@ -247,7 +247,7 @@ _RunCPP:
 
         rlwinm. r15,r15,(32-PPB_THROW),31,31
         mr      r15,r0
-        loadreg r0,'WARP'
+        loadreg r0,0x57415250        #'WARP'
         beq     .noThrow
 
         trap

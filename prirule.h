@@ -51,25 +51,27 @@
  * entry points like EnqueuePPC are safe because the inline routes them through
  * the LVO table, but these are private. Defining them static in a header gives
  * each hunk its own copy from ONE source, with no call to relocate.
+ *
+ * PRIRULE, which the including file defines, is the section attribute of its hunk.
  */
 
 /* The comparison key everywhere a priority is tested: powerpc.p:3064-3066,
  * :4644-4652, :4880-4882, :4896-4898, :5538-5540. */
-static LONG priEffective(struct TaskPPC* task)
+PRIRULE static LONG priEffective(struct TaskPPC* task)
 {
     return (LONG)task->tp_Priority + (LONG)task->tp_Prioffset;
 }
 
 /* The ceiling no enqueued task may exceed: MINPRI + REACTION.
  * powerpc.p:3067-3069 and :4899-4901 both build it this way. */
-static LONG priCeiling(struct PrivatePPCBase* PowerPCBase)
+PRIRULE static LONG priCeiling(struct PrivatePPCBase* PowerPCBase)
 {
     return PowerPCBase->pp_LowActivityPriOffset + PowerPCBase->pp_LowActivityPri;
 }
 
 /* Is a MinList empty? The original's idiom, powerpc.p:4613-4615:
  * "lwz r0,LH_TAILPRED(r4) / cmplw r0,r4 / beq empty". */
-static LONG priListEmpty(struct MinList* list)
+PRIRULE static LONG priListEmpty(struct MinList* list)
 {
     return (list->mlh_TailPred == (struct MinNode*)list);
 }
@@ -98,7 +100,7 @@ static LONG priListEmpty(struct MinList* list)
  * would mean infinitely over share and would starve such a task, so with
  * nothing measured yet this makes no judgement and leaves tp_Priority alone.
  */
-static void priDecay(struct TaskPPC* task)
+PRIRULE static void priDecay(struct TaskPPC* task)
 {
     if (task->tp_Desired)
     {
@@ -114,7 +116,7 @@ static void priDecay(struct TaskPPC* task)
  * powerpc.p:3072-3075 "lwz r0,TASKPPC_PRIORITY(r5) / subf r0,r0,r3 /
  * stw r0,TASKPPC_PRIOFFSET(r5)", and identically at :4903-4906.
  */
-static void priPullToCeiling(struct TaskPPC* task, LONG ceiling)
+PRIRULE static void priPullToCeiling(struct TaskPPC* task, LONG ceiling)
 {
     task->tp_Prioffset = (ULONG)(ceiling - (LONG)task->tp_Priority);
 }
@@ -134,7 +136,7 @@ static void priPullToCeiling(struct TaskPPC* task, LONG ceiling)
  * change during the walk, but reading it once would be a different program
  * than the one being reproduced.
  */
-static void priLowerMinimum(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* task)
+PRIRULE static void priLowerMinimum(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* task)
 {
     LONG effective = priEffective(task);
 
@@ -174,7 +176,7 @@ static void priLowerMinimum(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* 
  * there. TASKPPCF_ATOMIC is (1L<<5) here, overriding the public header's
  * (1L<<4) at Internalsppc.h:65-71.
  */
-static void priInsert(struct PrivatePPCBase* PowerPCBase, struct MinList* list,
+PRIRULE static void priInsert(struct PrivatePPCBase* PowerPCBase, struct MinList* list,
                       struct TaskPPC* myTask)
 {
     LONG realPri = priEffective(myTask);

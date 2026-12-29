@@ -19,35 +19,39 @@
 // SOFTWARE.
 
 
-#ifdef __PPC__
-#define __r3 __reg("r3")
-#define __r4 __reg("r4")
-#define __r5 __reg("r5")
-#define __r6 __reg("r6")
-#define __r7 __reg("r7")
-#define __r8 __reg("r8")
-#define __r9 __reg("r9")
-#define __r10 __reg("r10")
-#else
-#define __r3
-#define __r4
-#define __r5
-#define __r6
-#define __r7
-#define __r8
-#define __r9
-#define __r10
-#endif
-
 #include <exec/types.h>
 
-void illegal(void) = "\t.long\t0\n";                //debug function
-VOID writeTest(ULONG, ULONG) ="\tstw\tr4,0(r3)\n"; // "
-void counter(ULONG) = "\tlwzx\tr4,r0,r3\n\taddi\tr4,r4,1\n\tstwx\tr4,r0,r3\n";
+struct timeval;
 
-#define PPCFUNCTION __section ("functions","acrx") __entry
-#define PPCKERNEL __section ("kernel","acrx") __entry
-#define PPCSETUP __section (".setupppc","acrx") __entry
+/*
+ * THE THREE PPC HUNKS ARE COPIED TO OTHER ADDRESSES WITHOUT BEING RELOCATED (libinit.c), so every
+ * function, static helpers included, needs one of these three, and code in one hunk never calls
+ * code in another. checkppc.sh, run by the makefile, stops the build if either rule is broken.
+ */
+#define PPCFUNCTION __attribute__((section("functions")))
+#define PPCKERNEL   __attribute__((section("kernel")))
+#define PPCSETUP    __attribute__((section("setupppc")))
+
+#ifdef __PPC__
+
+/*
+ * THE INLINE ASSEMBLY. Each of these is a full compiler barrier ("memory"), as the vbcc versions
+ * were: vbcc treated them as function calls.
+ */
+#define PPCASM static inline __attribute__((always_inline, unused))
+
+#define PPCASM_GET(name, insn) \
+    PPCASM ULONG name(void) { ULONG res; __asm volatile (insn : "=r" (res) : : "memory"); return res; }
+#define PPCASM_SET(name, insn) \
+    PPCASM void name(ULONG value) { __asm volatile (insn : : "r" (value) : "memory"); }
+#define PPCASM_ADR(name, insn) \
+    PPCASM void name(ULONG address) { __asm volatile (insn : : "r" (address) : "memory"); }
+#define PPCASM_NONE(name, insn) \
+    PPCASM void name(void) { __asm volatile (insn : : : "memory"); }
+
+PPCASM_NONE(illegal, ".long 0")                     //debug function
+
+#endif  /* __PPC__ */
 
 #define _LVOAllocVec32      -54
 #define _LVOFreeVec32       -60
@@ -80,358 +84,417 @@ void        Reset  (void);
 ULONG   GetExcTable(void);
 ULONG   GetVecEntry(void);
 
-ULONG SystemCall(APTR)                    = "\tsc\n";
-ULONG getLeadZ(ULONG value)               = "\tcntlzw\tr3,r3\n";
-ULONG getPVR(void)                        = "\tmfpvr\tr3\n";
+#ifdef __PPC__
+
+/* "sc": the kernel's VEC_SYSTEMCALL arm takes r3 and answers in r3 (KSystemCall). */
+PPCASM ULONG SystemCall(APTR sc)
+{
+    register ULONG r3 __asm("r3") = (ULONG)sc;
+
+    __asm volatile ("sc" : "+r" (r3) : : "r0", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12",
+                    "ctr", "lr", "xer", "cr0", "cr1", "cr5", "cr6", "cr7", "memory");
+    return r3;
+}
+
+PPCASM ULONG getLeadZ(ULONG value)
+{
+    ULONG res;
+
+    __asm ("cntlzw %0,%1" : "=r" (res) : "r" (value));
+    return res;
+}
+
+PPCASM_GET(getPVR,      "mfpvr %0")
 #ifdef G4_EARLY_VEC
 /* THE EARLY-VEC TEST BUILD (build.ps1 -G4EarlyVec; FIXES.md "THE EARLY-VEC
  * VARIANT", 29 Oct 2026). vor v0,v0,v0 as a raw word, so it needs no AltiVec
  * mnemonics from the assembler. It changes nothing, and with VEC still off it
  * takes the AltiVec Unavailable exception: the per-task switch-on, at a place
  * of the library's choosing. 7400/7410 ONLY. */
-VOID vecProbe(void)                       = "\t.long\t0x10000484\n";
+PPCASM_NONE(vecProbe,   ".long 0x10000484")
 #endif
-ULONG getSDR1(void)                       = "\tmfsdr1\tr3\n";
-void  setSDR1(ULONG value)                = "\tmtsdr1\tr3\n";
-void  setIABR(ULONG value)                = "\tmtspr\t1010,r3\n";
-void  setDABR(ULONG value)                = "\tmtspr\t1013,r3\n";
-void  setSPRG0(ULONG value)               = "\tmtsprg0\tr3\n";
-void  setSRR0(ULONG value)                = "\tmtsrr0\tr3\n";
-void  setSRR1(ULONG value)                = "\tmtsrr1\tr3\n";
-void  setSRIn(ULONG keyVal, ULONG segVal) = "\tmtsrin\tr3,r4\n";
-ULONG getSRIn(ULONG address)              = "\tmfsrin\tr3,r3\n";
-void  setMSR(ULONG value)                 = "\tsync\n\tmtmsr\tr3\n\tisync\n\tsync\n";
-ULONG getMSR(void)                        = "\tmfmsr\tr3\n";
-ULONG getHID0(void)                       = "\tmfspr\tr3,1008\n";
-ULONG getHID1(void)                       = "\tmfspr\tr3,1009\n";
-void  setHID0(ULONG)                      = "\tsync\n\tmtspr\t1008,r3\n\tsync\n\tisync\n";
+PPCASM_GET(getSDR1,     "mfsdr1 %0")
+PPCASM_SET(setSDR1,     "mtsdr1 %0")
+PPCASM_SET(setIABR,     "mtspr 1010,%0")
+PPCASM_SET(setDABR,     "mtspr 1013,%0")
+PPCASM_SET(setSPRG0,    "mtsprg0 %0")
+PPCASM_SET(setSRR0,     "mtsrr0 %0")
+PPCASM_SET(setSRR1,     "mtsrr1 %0")
+PPCASM_SET(setMSR,      "sync\n\tmtmsr %0\n\tisync\n\tsync")
+PPCASM_GET(getMSR,      "mfmsr %0")
+PPCASM_GET(getHID0,     "mfspr %0,1008")
+PPCASM_GET(getHID1,     "mfspr %0,1009")
+PPCASM_SET(setHID0,     "sync\n\tmtspr 1008,%0\n\tsync\n\tisync")
+
+PPCASM void setSRIn(ULONG keyVal, ULONG segVal)
+{
+    __asm volatile ("mtsrin %0,%1" : : "r" (keyVal), "r" (segVal) : "memory");
+}
+
+PPCASM ULONG getSRIn(ULONG address)
+{
+    ULONG res;
+
+    __asm volatile ("mfsrin %0,%1" : "=r" (res) : "r" (address) : "memory");
+    return res;
+}
+
 //C4, C6: flash invalidate of an L1 cache that is ENABLED in hid0 (the e300 invalidates only an enabled cache).
 //The bit (HID0 DCFI 0x400, ICFI 0x800, both 0xc00) is set and cleared by two consecutive mtspr, as the e300
 //manuals say (MPC8349EA RM Table 7-2; MPC8315ERM Table 7-3). It discards modified lines without writing them back.
-void  flashInvD(ULONG hid0)               = "\tori\tr4,r3,0x400\n\tsync\n\tmtspr\t1008,r4\n\tmtspr\t1008,r3\n\tsync\n\tisync\n";
-void  flashInvI(ULONG hid0)               = "\tori\tr4,r3,0x800\n\tsync\n\tmtspr\t1008,r4\n\tmtspr\t1008,r3\n\tsync\n\tisync\n";
-void  flashInvDI(ULONG hid0)              = "\tori\tr4,r3,0xc00\n\tsync\n\tmtspr\t1008,r4\n\tmtspr\t1008,r3\n\tsync\n\tisync\n";
-void  setDEC(LONG value)                  = "\tmtdec\tr3\n";
-ULONG getDEC(void)                        = "\tmfdec\tr3\n";
-ULONG getTBU(void)                        = "\tmftbu\tr3\n";
-ULONG getTBL(void)                        = "\tmftbl\tr3\n";
-ULONG getL2CR(void)                       = "\tmfl2cr\tr3\n";
-void  setL2CR(ULONG value)                = "\tmtl2cr\tr3\n\tsync\n";
-void  tlbSync(void)                       = "\ttlbsync\n";
-void  tlbIe(ULONG value)                  = "\ttlbie\tr3\n";
-void  storeR0(ULONG value)                = "\tmr\tr0,r3\n";
-ULONG getR0(void)                         = "\tmr\tr3,r0\n";
-ULONG getR1(void)                         = "\tmr\tr3,r1\n";
-ULONG getR2(void)                         = "\tmr\tr3,r2\n";
-void  storeR2(ULONG value)                = "\tmr\tr2,r3\n";
-void  HaltError(ULONG)                     = "\tmr\tr0,r3\n\t.long\t0\n";
-void  dFlush(ULONG address)               = "\tdcbf\tr0,r3\n";
-void  iInval(ULONG address)               = "\ticbi\tr0,r3\n";
-void  dInval(ULONG address)               = "\tdcbi\tr0,r3\n";
-void  dZero(ULONG address)                = "\tdcbz\tr0,r3\n";    //clears the whole 32-byte line
-ULONG getL2State(void)                    = "\tmfl2cr\tr3\n";
-void  setL2State(ULONG value)             = "\tmtl2cr\tr3\n\tsync\n";
-void  sync(void)                          = "\tsync\n";
-void  isync(void)                         = "\tisync\n";
-void  loadWord(ULONG)                     = "\tlwz\tr3,0(r3)\n"; //to bypass optimizations
-ULONG getCPUState(ULONG res, ULONG key)   = "\tmfpvr\tr4\n";
-ULONG roll(ULONG value, ULONG shift)      = "\trlwnm\tr3,r3,r4,0,31\n";   //F2: by the register; rlwinm took "r4" as the number 4
-void  TaskHalt(void)                      = ".l1:\tb\t.l1\n";
+PPCASM void flashInv(ULONG hid0, ULONG bits)
+{
+    __asm volatile ("sync\n\tmtspr 1008,%0\n\tmtspr 1008,%1\n\tsync\n\tisync"
+                    : : "r" (hid0 | bits), "r" (hid0) : "memory");
+}
+#define flashInvD(hid0)     flashInv((hid0), 0x400)
+#define flashInvI(hid0)     flashInv((hid0), 0x800)
+#define flashInvDI(hid0)    flashInv((hid0), 0xc00)
 
-ULONG loadPCI(ULONG base, ULONG offset)                    = "\tlwbrx\tr3,r3,r4\n";
-ULONG loadPCI16(ULONG base, ULONG offset)                  = "\tlhbrx\tr3,r3,r4\n";
-void  storePCI(ULONG base, ULONG offset, LONG value)       = "\tstwbrx\tr5,r3,r4\n";
-void  storePCI16(ULONG base, ULONG offset, LONG value)     = "\tsthbrx\tr5,r3,r4\n";
-void  storePCI8(ULONG base, ULONG offset, LONG value)      = "\tstbx\tr5,r3,r4\n";
+PPCASM_SET(setDEC,      "mtdec %0")
+PPCASM_GET(getDEC,      "mfdec %0")
+PPCASM_GET(getTBU,      "mftbu %0")
+PPCASM_GET(getTBL,      "mftbl %0")
+PPCASM_GET(getL2CR,     "mfspr %0,1017")
+PPCASM_SET(setL2CR,     "mtspr 1017,%0\n\tsync")
+PPCASM_NONE(tlbSync,    "tlbsync")
+PPCASM_ADR(tlbIe,       "tlbie %0")
+PPCASM_GET(getR1,       "mr %0,1")
+PPCASM_GET(getR2,       "mr %0,2")
+PPCASM_SET(storeR2,     "mr 2,%0")
+PPCASM_ADR(dFlush,      "dcbf 0,%0")
+PPCASM_ADR(iInval,      "icbi 0,%0")
+PPCASM_ADR(dInval,      "dcbi 0,%0")
+PPCASM_ADR(dZero,       "dcbz 0,%0")                //clears the whole 32-byte line
+PPCASM_GET(getL2State,  "mfspr %0,1017")
+PPCASM_SET(setL2State,  "mtspr 1017,%0\n\tsync")
+PPCASM_NONE(sync,       "sync")
+PPCASM_NONE(isync,      "isync")
+PPCASM_NONE(mSync,      "sync\n\tisync")
+PPCASM_NONE(TaskHalt,   "b .")
+PPCASM_NONE(keepOrder,  "")                         //the stores before it stay before the stores after it
 
-ULONG readmemLongPPC(ULONG base, ULONG offset)                    = "\tlwzx\tr3,r3,r4\n";
-void  writememLongPPC(ULONG base, ULONG offset, LONG value)       = "\tstwx\tr5,r3,r4\n";
+PPCASM void delayLoop(ULONG count)                  //count turns of the two instructions vbcc made of such a loop
+{
+    __asm volatile ("1:\taddic. %0,%0,-1\n\tbne 1b" : "+r" (count) : : "xer", "cr0", "memory");
+}
 
-void setBAT0(ULONG ibatl, ULONG ibatu, ULONG dbatl, ULONG dbatu)
-        ="\tmtibatl\t0,r3\n\tmtibatu\t0,r4\n\tmtdbatl\t0,r5\n\tmtdbatu\t0,r6\n";
-void setBAT1(ULONG ibatl, ULONG ibatu, ULONG dbatl, ULONG dbatu)
-        ="\tmtibatl\t1,r3\n\tmtibatu\t1,r4\n\tmtdbatl\t1,r5\n\tmtdbatu\t1,r6\n";
-void setBAT2(ULONG ibatl, ULONG ibatu, ULONG dbatl, ULONG dbatu)
-        ="\tmtibatl\t2,r3\n\tmtibatu\t2,r4\n\tmtdbatl\t2,r5\n\tmtdbatu\t2,r6\n";
-void setBAT3(ULONG ibatl, ULONG ibatu, ULONG dbatl, ULONG dbatu)
-        ="\tmtibatl\t3,r3\n\tmtibatu\t3,r4\n\tmtdbatl\t3,r5\n\tmtdbatu\t3,r6\n";
+/* The illegal instruction ends in CommonExcError, which prints the registers: the error is in r0 and r3. */
+PPCASM void HaltError(ULONG error)
+{
+    register ULONG r3 __asm("r3") = error;
 
-void mSync(void)                          = "\tsync\n\tisync\n";
+    __asm volatile ("mr 0,%0\n\t.long 0" : : "r" (r3) : "r0", "memory");
+}
 
-void mulInt64(struct UInt64* myint64, ULONG value1, ULONG value2)
-        ="\tmullw\tr6,r4,r5\n\
-          \tstw\tr6,4(r3)\n\
-          \tmulhw\tr6,r4,r5\n\
-          \tstw\tr6,0(r3)\n";
+PPCASM void loadWord(ULONG address)                 //to bypass optimizations
+{
+    ULONG res;
 
-void mvfrBAT0(struct BATArray*)
-        ="\tmfibatu\tr4,0\n\
-          \tstw\tr4,0(r3)\n\
-          \tmfibatl\tr4,0\n\
-          \tstw\tr4,4(r3)\n\
-          \tmfdbatu\tr4,0\n\
-          \tstw\tr4,8(r3)\n\
-          \tmfdbatl\tr4,0\n\
-          \tstw\tr4,12(r3)\n";
+    __asm volatile ("lwz %0,0(%1)" : "=r" (res) : "b" (address) : "memory");
+}
 
-void mvfrBAT1(struct BATArray*)
-        ="\tmfibatu\tr4,1\n\
-          \tstw\tr4,0(r3)\n\
-          \tmfibatl\tr4,1\n\
-          \tstw\tr4,4(r3)\n\
-          \tmfdbatu\tr4,r1\n\
-          \tstw\tr4,8(r3)\n\
-          \tmfdbatl\tr4,1\n\
-          \tstw\tr4,12(r3)\n";
+PPCASM ULONG roll(ULONG value, ULONG shift)         //F2: by the register; rlwinm took "r4" as the number 4
+{
+    ULONG res;
 
-void mvfrBAT2(struct BATArray*)
-        ="\tmfibatu\tr4,2\n\
-          \tstw\tr4,0(r3)\n\
-          \tmfibatl\tr4,2\n\
-          \tstw\tr4,4(r3)\n\
-          \tmfdbatu\tr4,2\n\
-          \tstw\tr4,8(r3)\n\
-          \tmfdbatl\tr4,2\n\
-          \tstw\tr4,12(r3)\n";
+    __asm ("rlwnm %0,%1,%2,0,31" : "=r" (res) : "r" (value), "r" (shift));
+    return res;
+}
 
-void mvfrBAT3(struct BATArray*)
-        ="\tmfibatu\tr4,3\n\
-          \tstw\tr4,0(r3)\n\
-          \tmfibatl\tr4,3\n\
-          \tstw\tr4,4(r3)\n\
-          \tmfdbatu\tr4,3\n\
-          \tstw\tr4,8(r3)\n\
-          \tmfdbatl\tr4,3\n\
-          \tstw\tr4,12(r3)\n";
+#define PPCASM_LOAD(name, insn) \
+    PPCASM ULONG name(ULONG base, ULONG offset) \
+    { ULONG res; __asm volatile (insn " %0,%1,%2" : "=r" (res) : "b" (base), "r" (offset) : "memory"); return res; }
+#define PPCASM_STORE(name, insn) \
+    PPCASM void name(ULONG base, ULONG offset, LONG value) \
+    { __asm volatile (insn " %2,%0,%1" : : "b" (base), "r" (offset), "r" (value) : "memory"); }
+
+PPCASM_LOAD(loadPCI,            "lwbrx")
+PPCASM_LOAD(loadPCI16,          "lhbrx")
+PPCASM_STORE(storePCI,          "stwbrx")
+PPCASM_STORE(storePCI16,        "sthbrx")
+PPCASM_STORE(storePCI8,         "stbx")
+PPCASM_LOAD(readmemLongPPC,     "lwzx")
+PPCASM_STORE(writememLongPPC,   "stwx")
 
 /*
- * S7, REVIEW-LIB.md: THE FOUR WORDS OF A BATArray GO TO IBATnU, IBATnL, DBATnU AND DBATnL, in that
- * order, as mvfrBAT0-3 above store them and as WarpOS writes a BAT (BATSetup, powerpc.p:588-625).
- * These four wrote IBATnU four times and left the other three registers as they were. Reached only
- * through MoveToBAT, GetBATs and StoreBATs, whose caller is myChangeMMU's draft behind its stub
- * (17.13b's ChangeMMU is a stub too, ppcfunctions.p:8165).
+ * THE BATs, by SPR number: 528 + 2n = IBATnU, 529 + 2n = IBATnL, 536 + 2n = DBATnU, 537 + 2n = DBATnL.
+ *
+ * mvfrBATn and mvtoBATn: the four words of a BATArray are IBATnU, IBATnL, DBATnU and DBATnL, in that
+ * order, as WarpOS writes a BAT (BATSetup, powerpc.p:588-625). S7, REVIEW-LIB.md: the four mvtoBATn
+ * wrote IBATnU four times and left the other three registers as they were. Reached only through
+ * MoveToBAT, GetBATs and StoreBATs, whose caller is myChangeMMU's draft behind its stub (17.13b's
+ * ChangeMMU is a stub too, ppcfunctions.p:8165).
  */
-void mvtoBAT0(struct BATArray*)
-        ="\tlwz\tr4,0(r3)\n\
-          \tmtibatu\t0,r4\n\
-          \tlwz\tr4,4(r3)\n\
-          \tmtibatl\t0,r4\n\
-          \tlwz\tr4,8(r3)\n\
-          \tmtdbatu\t0,r4\n\
-          \tlwz\tr4,12(r3)\n\
-          \tmtdbatl\t0,r4\n";
+#define PPCASM_BAT(n) \
+    PPCASM void setBAT##n(ULONG ibatl, ULONG ibatu, ULONG dbatl, ULONG dbatu) \
+    { \
+        __asm volatile ("mtspr 529+2*" #n ",%0\n\tmtspr 528+2*" #n ",%1\n\t" \
+                        "mtspr 537+2*" #n ",%2\n\tmtspr 536+2*" #n ",%3" \
+                        : : "r" (ibatl), "r" (ibatu), "r" (dbatl), "r" (dbatu) : "memory"); \
+    } \
+    PPCASM void mvfrBAT##n(struct BATArray* bat) \
+    { \
+        ULONG tmp; \
+        __asm volatile ("mfspr %0,528+2*" #n "\n\tstw %0,0(%1)\n\tmfspr %0,529+2*" #n "\n\tstw %0,4(%1)\n\t" \
+                        "mfspr %0,536+2*" #n "\n\tstw %0,8(%1)\n\tmfspr %0,537+2*" #n "\n\tstw %0,12(%1)" \
+                        : "=&r" (tmp) : "b" (bat) : "memory"); \
+    } \
+    PPCASM void mvtoBAT##n(struct BATArray* bat) \
+    { \
+        ULONG tmp; \
+        __asm volatile ("lwz %0,0(%1)\n\tmtspr 528+2*" #n ",%0\n\tlwz %0,4(%1)\n\tmtspr 529+2*" #n ",%0\n\t" \
+                        "lwz %0,8(%1)\n\tmtspr 536+2*" #n ",%0\n\tlwz %0,12(%1)\n\tmtspr 537+2*" #n ",%0" \
+                        : "=&r" (tmp) : "b" (bat) : "memory"); \
+    }
 
-void mvtoBAT1(struct BATArray*)
-        ="\tlwz\tr4,0(r3)\n\
-          \tmtibatu\t1,r4\n\
-          \tlwz\tr4,4(r3)\n\
-          \tmtibatl\t1,r4\n\
-          \tlwz\tr4,8(r3)\n\
-          \tmtdbatu\t1,r4\n\
-          \tlwz\tr4,12(r3)\n\
-          \tmtdbatl\t1,r4\n";
+PPCASM_BAT(0)
+PPCASM_BAT(1)
+PPCASM_BAT(2)
+PPCASM_BAT(3)
 
-void mvtoBAT2(struct BATArray*)
-        ="\tlwz\tr4,0(r3)\n\
-          \tmtibatu\t2,r4\n\
-          \tlwz\tr4,4(r3)\n\
-          \tmtibatl\t2,r4\n\
-          \tlwz\tr4,8(r3)\n\
-          \tmtdbatu\t2,r4\n\
-          \tlwz\tr4,12(r3)\n\
-          \tmtdbatl\t2,r4\n";
+PPCASM void mulInt64(struct UInt64* myint64, ULONG value1, ULONG value2)
+{
+    ULONG high, low;
 
-void mvtoBAT3(struct BATArray*)
-        ="\tlwz\tr4,0(r3)\n\
-          \tmtibatu\t3,r4\n\
-          \tlwz\tr4,4(r3)\n\
-          \tmtibatl\t3,r4\n\
-          \tlwz\tr4,8(r3)\n\
-          \tmtdbatu\t3,r4\n\
-          \tlwz\tr4,12(r3)\n\
-          \tmtdbatl\t3,r4\n";
+    __asm ("mullw %1,%2,%3\n\tmulhw %0,%2,%3" : "=&r" (high), "=&r" (low) : "r" (value1), "r" (value2));
+    myint64->ui_Low  = low;
+    myint64->ui_High = high;
+}
 
-LONG myRun68K(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct PPCArgs* PPStruct);
-LONG myCRun68K(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct PPCArgs* PPStruct);
-LONG myWaitFor68K(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct PPCArgs* PPStruct);
-LONG myWaitFor68KLVO(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct PPCArgs* PPStruct);
-VOID mySPrintF(__r3 struct PrivatePPCBase* PowerPCBase, __r4 STRPTR Formatstring, __r5 APTR Values);
-APTR myAllocVecPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG size, __r5 ULONG flags, __r6 ULONG align);
-LONG myFreeVecPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 APTR memblock);
-struct TaskPPC* myCreateTaskPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct TagItem* taglist);
-VOID myDeleteTaskPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct TaskPPC* PPCtask);
-struct TaskPPC* myFindTaskPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 STRPTR name);
-LONG myInitSemaphorePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct SignalSemaphorePPC* SemaphorePPC);
-VOID myFreeSemaphorePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct SignalSemaphorePPC* SemaphorePPC);
-LONG myAddSemaphorePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct SignalSemaphorePPC* SemaphorePPC);
-VOID myRemSemaphorePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct SignalSemaphorePPC* SemaphorePPC);
-VOID myObtainSemaphorePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct SignalSemaphorePPC* SemaphorePPC);
-LONG myAttemptSemaphorePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct SignalSemaphorePPC* SemaphorePPC);
-VOID myReleaseSemaphorePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct SignalSemaphorePPC* SemaphorePPC);
-struct SignalSemaphorePPC* myFindSemaphorePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 STRPTR name);
-VOID myInsertPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct List* list, __r5 struct Node* node, __r6 struct Node* pred);
-VOID myAddHeadPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct List* list, __r5 struct Node* node);
-VOID myAddTailPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct List* list, __r5 struct Node* node);
-VOID myRemovePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct Node* node);
-struct Node* myRemHeadPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct List* list);
-struct Node* myRemTailPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct List* list);
-VOID myEnqueuePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct List* list, __r5 struct Node* node);
-struct Node* myFindNamePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct List* list, __r5 STRPTR name);
-struct TagItem* myFindTagItemPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG value, __r5 struct TagItem* taglist);
-ULONG myGetTagDataPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG tagvalue, __r5 ULONG tagdefault, __r6 struct TagItem* taglist);
-struct TagItem* myNextTagItemPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct TagItem** tagitem);
-LONG myAllocSignalPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 LONG signum);
-VOID myFreeSignalPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 LONG signum);
-ULONG mySetSignalPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG signals, __r5 ULONG mask);
-VOID mySignalPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct TaskPPC* task, __r5 ULONG signals);
-ULONG myWaitPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG signals);
-LONG mySetTaskPriPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct TaskPPC* task, __r5 LONG pri);
-VOID mySignal68K(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct Task* task, __r5 ULONG signals);
-VOID mySetCache(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG flags, __r5 APTR start, __r6 ULONG length);
-VOID KSetCache(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG flags, __r5 APTR start, __r6 ULONG length);
-APTR mySetExcHandler(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct TagItem* taglist);
-VOID myRemExcHandler(__r3 struct PrivatePPCBase* PowerPCBase, __r4 APTR xlock);
-ULONG mySuper(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID myUser(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG key);
-ULONG mySetHardware(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG flags, __r5 APTR param);
-VOID myModifyFPExc(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG fpflags);
-ULONG myWaitTime(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG signals, __r5 ULONG time);
-struct TaskPtr* myLockTaskList(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID myUnLockTaskList(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID mySetExcMMU(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID myClearExcMMU(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID myChangeMMU(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG mode);
-VOID myGetInfo(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct TagItem* taglist);
-struct MsgPortPPC* myCreateMsgPortPPC(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID myDeleteMsgPortPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgPortPPC* port);
-VOID myAddPortPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgPortPPC* port);
-VOID myRemPortPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgPortPPC* port);
-struct MsgPortPPC* myFindPortPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 STRPTR port);
-struct Message* myWaitPortPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgPortPPC* port);
-VOID myPutMsgPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgPortPPC* port, __r5 struct Message* message);
-struct Message* myGetMsgPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgPortPPC* port);
-VOID myReplyMsgPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct Message* message);
-VOID myFreeAllMem(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID myCopyMemPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 APTR source, __r5 APTR dest, __r6 ULONG size);
-VOID CopyMemQuickPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 APTR source, __r5 APTR dest, __r6 ULONG size);
-VOID CopyMemQuickVMX(__r3 struct PrivatePPCBase* PowerPCBase, __r4 APTR source, __r5 APTR dest, __r6 ULONG size);
-VOID CopyMemAltivec(__r3 APTR dest, __r4 APTR source, __r5 ULONG size);
-struct Message* myAllocXMsgPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG length, __r5 struct MsgPortPPC* port);
-VOID myFreeXMsgPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct Message* message);
-VOID myPutXMsgPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgPort* port, __r5 struct Message* message);
-VOID myGetSysTimePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct timeval* timeval);
-VOID myAddTimePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct timeval* dest, __r5 struct timeval* source);
-VOID mySubTimePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct timeval* dest, __r5 struct timeval* source);
-LONG myCmpTimePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct timeval* dest, __r5 struct timeval* source);
-struct MsgPortPPC* mySetReplyPortPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct Message* message, __r5 struct MsgPortPPC* port);
-ULONG mySnoopTask(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct TagItem* taglist);
-VOID myEndSnoopTask(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG id);
-VOID myGetHALInfo(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct TagItem* taglist);
-VOID mySetScheduling(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct TagItem* taglist);
-struct TaskPPC* myFindTaskByID(__r3 struct PrivatePPCBase* PowerPCBase, __r4 LONG id);
-LONG mySetNiceValue(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct TaskPPC* task, __r5 LONG nice);
-LONG myTrySemaphorePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct SignalSemaphorePPC* SemaphorePPC, __r5 ULONG timeout);
-VOID myNewListPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct List* list);
+/*
+ * A CALL OUT OF THE LIBRARY, into code this file's compiler did not make: an exception handler, a
+ * task hook, a snoop function, a RawDoFmtPPC putchproc, or a function reached through the LVO table.
+ *
+ * gcc's frames are SVR4 frames: the word at 4(r1) is free for the callee's link register, and the
+ * caller's own variables start at 8(r1). A WarpOS function keeps its link register at 8(r1) of its
+ * CALLER's frame and may store its arguments from 24(r1) on (powerpc.p:11, LINKAREASIZE; vbcc and
+ * StormC do the same), so called directly it would overwrite the variables of a gcc function.
+ * CallExternal puts a 64-byte area for it below the frame.
+ *
+ * toc goes to r2 as WarpOS's convention has it, and the library's own r2 is put back. The whole
+ * condition register counts as changed, for hand-written code that does not keep cr2-cr4.
+ */
+PPCASM ULONG CallExternal(APTR code, ULONG toc, ULONG arg1, ULONG arg2, ULONG arg3, ULONG arg4)
+{
+    register ULONG r3  __asm("r3")  = arg1;
+    register ULONG r4  __asm("r4")  = arg2;
+    register ULONG r5  __asm("r5")  = arg3;
+    register ULONG r6  __asm("r6")  = arg4;
+    register ULONG r11 __asm("r11") = toc;
+    register APTR  r12 __asm("r12") = code;
+
+    __asm volatile ("stwu 1,-64(1)\n\t"
+                    "stw 2,56(1)\n\t"
+                    "mr 2,11\n\t"
+                    "mtctr 12\n\t"
+                    "bctrl\n\t"
+                    "lwz 2,56(1)\n\t"
+                    "addi 1,1,64"
+                    : "+r" (r3), "+r" (r4), "+r" (r5), "+r" (r6), "+r" (r11), "+r" (r12)
+                    : : "r0", "r7", "r8", "r9", "r10", "ctr", "lr", "xer",
+                    "cr0", "cr1", "cr2", "cr3", "cr4", "cr5", "cr6", "cr7", "memory");
+    return r3;
+}
+
+/* a RawDoFmtPPC putchproc: the data and the character in, the new data out; the caller's TOC stays in r2 */
+#define CallPutCh(proc, data, character) \
+    ((APTR)CallExternal((APTR)(proc), getR2(), (ULONG)(data), (ULONG)(character), 0, 0))
+
+/* The functions of this library that its kernel and setup hunks reach through the LVO table. */
+#define CallLVO(lvo, arg1, arg2, arg3) \
+    CallExternal((APTR)*((ULONG*)((ULONG)PowerPCBase + (lvo) + 2)), getR2(), (ULONG)PowerPCBase, (arg1), (arg2), (arg3))
+
+#define AddTailPPC(list, node)          ((void)CallLVO(-414, (ULONG)(list), (ULONG)(node), 0))
+#define RemovePPC(node)                 ((void)CallLVO(-420, (ULONG)(node), 0, 0))
+#define RemHeadPPC(list)                ((struct Node*)CallLVO(-426, (ULONG)(list), 0, 0))
+#define EnqueuePPC(list, node)          ((void)CallLVO(-438, (ULONG)(list), (ULONG)(node), 0))
+#define CopyMemPPC(source, dest, size)  ((void)CallLVO(-660, (ULONG)(source), (ULONG)(dest), (ULONG)(size)))
+#define NewListPPC(list)                ((void)CallLVO(-774, (ULONG)(list), 0, 0))
+
+#endif  /* __PPC__ */
+
+LONG myRun68K(struct PrivatePPCBase* PowerPCBase, struct PPCArgs* PPStruct);
+LONG myCRun68K(struct PrivatePPCBase* PowerPCBase, struct PPCArgs* PPStruct);
+LONG myWaitFor68K(struct PrivatePPCBase* PowerPCBase, struct PPCArgs* PPStruct);
+LONG myWaitFor68KLVO(struct PrivatePPCBase* PowerPCBase, struct PPCArgs* PPStruct);
+VOID mySPrintF(struct PrivatePPCBase* PowerPCBase, STRPTR Formatstring, APTR Values);
+APTR myAllocVecPPC(struct PrivatePPCBase* PowerPCBase, ULONG size, ULONG flags, ULONG align);
+LONG myFreeVecPPC(struct PrivatePPCBase* PowerPCBase, APTR memblock);
+struct TaskPPC* myCreateTaskPPC(struct PrivatePPCBase* PowerPCBase, struct TagItem* taglist);
+VOID myDeleteTaskPPC(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* PPCtask);
+struct TaskPPC* myFindTaskPPC(struct PrivatePPCBase* PowerPCBase, STRPTR name);
+LONG myInitSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC);
+VOID myFreeSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC);
+LONG myAddSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC);
+VOID myRemSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC);
+VOID myObtainSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC);
+LONG myAttemptSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC);
+VOID myReleaseSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC);
+struct SignalSemaphorePPC* myFindSemaphorePPC(struct PrivatePPCBase* PowerPCBase, STRPTR name);
+VOID myInsertPPC(struct PrivatePPCBase* PowerPCBase, struct List* list, struct Node* node, struct Node* pred);
+VOID myAddHeadPPC(struct PrivatePPCBase* PowerPCBase, struct List* list, struct Node* node);
+VOID myAddTailPPC(struct PrivatePPCBase* PowerPCBase, struct List* list, struct Node* node);
+VOID myRemovePPC(struct PrivatePPCBase* PowerPCBase, struct Node* node);
+struct Node* myRemHeadPPC(struct PrivatePPCBase* PowerPCBase, struct List* list);
+struct Node* myRemTailPPC(struct PrivatePPCBase* PowerPCBase, struct List* list);
+VOID myEnqueuePPC(struct PrivatePPCBase* PowerPCBase, struct List* list, struct Node* node);
+struct Node* myFindNamePPC(struct PrivatePPCBase* PowerPCBase, struct List* list, STRPTR name);
+struct TagItem* myFindTagItemPPC(struct PrivatePPCBase* PowerPCBase, ULONG value, struct TagItem* taglist);
+ULONG myGetTagDataPPC(struct PrivatePPCBase* PowerPCBase, ULONG tagvalue, ULONG tagdefault, struct TagItem* taglist);
+struct TagItem* myNextTagItemPPC(struct PrivatePPCBase* PowerPCBase, struct TagItem** tagitem);
+LONG myAllocSignalPPC(struct PrivatePPCBase* PowerPCBase, LONG signum);
+VOID myFreeSignalPPC(struct PrivatePPCBase* PowerPCBase, LONG signum);
+ULONG mySetSignalPPC(struct PrivatePPCBase* PowerPCBase, ULONG signals, ULONG mask);
+VOID mySignalPPC(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* task, ULONG signals);
+ULONG myWaitPPC(struct PrivatePPCBase* PowerPCBase, ULONG signals);
+LONG mySetTaskPriPPC(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* task, LONG pri);
+VOID mySignal68K(struct PrivatePPCBase* PowerPCBase, struct Task* task, ULONG signals);
+VOID mySetCache(struct PrivatePPCBase* PowerPCBase, ULONG flags, APTR start, ULONG length);
+VOID KSetCache(struct PrivatePPCBase* PowerPCBase, ULONG flags, APTR start, ULONG length);
+APTR mySetExcHandler(struct PrivatePPCBase* PowerPCBase, struct TagItem* taglist);
+VOID myRemExcHandler(struct PrivatePPCBase* PowerPCBase, APTR xlock);
+ULONG mySuper(struct PrivatePPCBase* PowerPCBase);
+VOID myUser(struct PrivatePPCBase* PowerPCBase, ULONG key);
+ULONG mySetHardware(struct PrivatePPCBase* PowerPCBase, ULONG flags, APTR param);
+VOID myModifyFPExc(struct PrivatePPCBase* PowerPCBase, ULONG fpflags);
+ULONG myWaitTime(struct PrivatePPCBase* PowerPCBase, ULONG signals, ULONG time);
+struct TaskPtr* myLockTaskList(struct PrivatePPCBase* PowerPCBase);
+VOID myUnLockTaskList(struct PrivatePPCBase* PowerPCBase);
+VOID mySetExcMMU(struct PrivatePPCBase* PowerPCBase);
+VOID myClearExcMMU(struct PrivatePPCBase* PowerPCBase);
+VOID myChangeMMU(struct PrivatePPCBase* PowerPCBase, ULONG mode);
+VOID myGetInfo(struct PrivatePPCBase* PowerPCBase, struct TagItem* taglist);
+struct MsgPortPPC* myCreateMsgPortPPC(struct PrivatePPCBase* PowerPCBase);
+VOID myDeleteMsgPortPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port);
+VOID myAddPortPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port);
+VOID myRemPortPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port);
+struct MsgPortPPC* myFindPortPPC(struct PrivatePPCBase* PowerPCBase, STRPTR port);
+struct Message* myWaitPortPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port);
+VOID myPutMsgPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port, struct Message* message);
+struct Message* myGetMsgPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port);
+VOID myReplyMsgPPC(struct PrivatePPCBase* PowerPCBase, struct Message* message);
+VOID myFreeAllMem(struct PrivatePPCBase* PowerPCBase);
+VOID myCopyMemPPC(struct PrivatePPCBase* PowerPCBase, APTR source, APTR dest, ULONG size);
+VOID CopyMemQuickPPC(struct PrivatePPCBase* PowerPCBase, APTR source, APTR dest, ULONG size);
+VOID CopyMemQuickVMX(struct PrivatePPCBase* PowerPCBase, APTR source, APTR dest, ULONG size);
+VOID CopyMemAltivec(APTR dest, APTR source, ULONG size);
+struct Message* myAllocXMsgPPC(struct PrivatePPCBase* PowerPCBase, ULONG length, struct MsgPortPPC* port);
+VOID myFreeXMsgPPC(struct PrivatePPCBase* PowerPCBase, struct Message* message);
+VOID myPutXMsgPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPort* port, struct Message* message);
+VOID myGetSysTimePPC(struct PrivatePPCBase* PowerPCBase, struct timeval* timeval);
+VOID myAddTimePPC(struct PrivatePPCBase* PowerPCBase, struct timeval* dest, struct timeval* source);
+VOID mySubTimePPC(struct PrivatePPCBase* PowerPCBase, struct timeval* dest, struct timeval* source);
+LONG myCmpTimePPC(struct PrivatePPCBase* PowerPCBase, struct timeval* dest, struct timeval* source);
+struct MsgPortPPC* mySetReplyPortPPC(struct PrivatePPCBase* PowerPCBase, struct Message* message, struct MsgPortPPC* port);
+ULONG mySnoopTask(struct PrivatePPCBase* PowerPCBase, struct TagItem* taglist);
+VOID myEndSnoopTask(struct PrivatePPCBase* PowerPCBase, ULONG id);
+VOID myGetHALInfo(struct PrivatePPCBase* PowerPCBase, struct TagItem* taglist);
+VOID mySetScheduling(struct PrivatePPCBase* PowerPCBase, struct TagItem* taglist);
+struct TaskPPC* myFindTaskByID(struct PrivatePPCBase* PowerPCBase, LONG id);
+LONG mySetNiceValue(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* task, LONG nice);
+LONG myTrySemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC, ULONG timeout);
+VOID myNewListPPC(struct PrivatePPCBase* PowerPCBase, struct List* list);
 
 /* warp.library LVOs, called with WarpBase in r3 rather than PowerPCBase.
  * See the block at the end of functionsppc.c. */
-ULONG myCalcTableSize(__r3 struct WarpBase* WarpBase, __r4 ULONG size);
-VOID  myAddAddrSpace(__r3 struct WarpBase* WarpBase, __r4 APTR pageTable,
-                     __r5 ULONG start, __r6 ULONG end, __r7 ULONG physAddr,
-                     __r8 ULONG protMode, __r9 ULONG cacheMode,
-                     __r10 ULONG tableSize);
-VOID  myRemoveAddrSpace(__r3 struct WarpBase* WarpBase, __r4 APTR pageTable,
-                        __r5 ULONG start, __r6 ULONG end, __r7 ULONG tableSize,
-                        __r8 ULONG vSpace);
-ULONG myReadRC(__r3 struct WarpBase* WarpBase, __r4 APTR pageTable,
-               __r5 ULONG tableSize, __r6 APTR logicalAddr, __r7 ULONG vSpace);
-ULONG mySetExceptPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG signals, __r5 ULONG mask, __r6 ULONG flag);
-VOID myObtainSemaphoreSharedPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct SignalSemaphorePPC* SemaphorePPC);
-LONG myAttemptSemaphoreSharedPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct SignalSemaphorePPC* SemaphorePPC);
-VOID myProcurePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct SignalSemaphorePPC* SemaphorePPC, __r5 struct SemaphoreMessage* SemaphoreMessage);
-VOID myVacatePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct SignalSemaphorePPC* SemaphorePPC, __r5 struct SemaphoreMessage* SemaphoreMessage);
-VOID myCauseInterrupt(__r3 struct PrivatePPCBase* PowerPCBase);
-APTR myCreatePoolPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG flags, __r5 ULONG puddle_size, __r6 ULONG trehs_size);
-VOID myDeletePoolPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 APTR poolheader);
-APTR myAllocPooledPPC(__r3 struct PrivatePPCBase* PowerPCBase,__r4 APTR poolheader, __r5 ULONG size);
-VOID myFreePooledPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 APTR poolheader, __r5 APTR ptr, __r6 ULONG size);
-APTR myRawDoFmtPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 STRPTR formatstring, __r5 APTR datastream, __r6 APTR (*putchproc)(), __r7 APTR putchdata);
-LONG myPutPublicMsgPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 STRPTR portname, __r5 struct Message* message);
-LONG myAddUniquePortPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgPortPPC* port);
-LONG myAddUniqueSemaphorePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct SignalSemaphorePPC* SemaphorePPC);
-BOOL myIsExceptionMode(__r3 struct PrivatePPCBase* PowerPCBase);
+ULONG myCalcTableSize(struct WarpBase* WarpBase, ULONG size);
+VOID  myAddAddrSpace(struct WarpBase* WarpBase, APTR pageTable,
+                     ULONG start, ULONG end, ULONG physAddr,
+                     ULONG protMode, ULONG cacheMode,
+                     ULONG tableSize);
+VOID  myRemoveAddrSpace(struct WarpBase* WarpBase, APTR pageTable,
+                        ULONG start, ULONG end, ULONG tableSize,
+                        ULONG vSpace);
+ULONG myReadRC(struct WarpBase* WarpBase, APTR pageTable,
+               ULONG tableSize, APTR logicalAddr, ULONG vSpace);
+ULONG mySetExceptPPC(struct PrivatePPCBase* PowerPCBase, ULONG signals, ULONG mask, ULONG flag);
+VOID myObtainSemaphoreSharedPPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC);
+LONG myAttemptSemaphoreSharedPPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC);
+VOID myProcurePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC, struct SemaphoreMessage* SemaphoreMessage);
+VOID myVacatePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC, struct SemaphoreMessage* SemaphoreMessage);
+VOID myCauseInterrupt(struct PrivatePPCBase* PowerPCBase);
+APTR myCreatePoolPPC(struct PrivatePPCBase* PowerPCBase, ULONG flags, ULONG puddle_size, ULONG trehs_size);
+VOID myDeletePoolPPC(struct PrivatePPCBase* PowerPCBase, APTR poolheader);
+APTR myAllocPooledPPC(struct PrivatePPCBase* PowerPCBase,APTR poolheader, ULONG size);
+VOID myFreePooledPPC(struct PrivatePPCBase* PowerPCBase, APTR poolheader, APTR ptr, ULONG size);
+APTR myRawDoFmtPPC(struct PrivatePPCBase* PowerPCBase, STRPTR formatstring, APTR datastream, APTR (*putchproc)(), APTR putchdata);
+LONG myPutPublicMsgPPC(struct PrivatePPCBase* PowerPCBase, STRPTR portname, struct Message* message);
+LONG myAddUniquePortPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port);
+LONG myAddUniqueSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC);
+BOOL myIsExceptionMode(struct PrivatePPCBase* PowerPCBase);
 VOID myAllocPrivateMem(void);
 VOID myFreePrivateMem(void);
 VOID myResetPPC(void);
-LONG myChangeStack(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG NewStackSize);     //E4: CHSTACK_SUCCESS/CHSTACK_NOMEM, as WarpOS's r3 status
-ULONG myRun68KLowLevel(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG Code, __r5 LONG Offset, __r6 ULONG a0, __r7 ULONG a1, __r8 ULONG d0, __r9 ULONG d1);
-VOID printDebug(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct DebugArgs* args);
-APTR AllocVec68K(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG size, __r5 ULONG flags);
-VOID FreeVec68K(__r3 struct PrivatePPCBase* PowerPCBase, __r4 APTR memBlock);
+LONG myChangeStack(struct PrivatePPCBase* PowerPCBase, ULONG NewStackSize);     //E4: CHSTACK_SUCCESS/CHSTACK_NOMEM, as WarpOS's r3 status
+ULONG myRun68KLowLevel(struct PrivatePPCBase* PowerPCBase, ULONG Code, LONG Offset, ULONG a0, ULONG a1, ULONG d0, ULONG d1);
+VOID printDebug(struct PrivatePPCBase* PowerPCBase, struct DebugArgs* args);
+APTR AllocVec68K(struct PrivatePPCBase* PowerPCBase, ULONG size, ULONG flags);
+VOID FreeVec68K(struct PrivatePPCBase* PowerPCBase, APTR memBlock);
 LONG LockMutexPPC(ULONG mutex);
 VOID FreeMutexPPC(ULONG mutex);
-ULONG CheckExcSignal(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct TaskPPC* myTask, __r5 ULONG signal);
-VOID GetBATs(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct TaskPPC* task);
-VOID StoreBATs(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct TaskPPC* task);
-VOID MoveToBAT(__r3 ULONG BATnumber, __r4 struct BATArray* batArray);
-VOID MoveFromBAT(__r3 ULONG BATnumber, __r4 struct BATArray* batArray);
-struct MsgFrame* CreateMsgFramePPC(__r3 struct PrivatePPCBase* PowerPCBase);
-struct MsgFrame* GetMsgFramePPC(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID SendMsgFramePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgFrame* msgFrame);
-VOID FreeMsgFramePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgFrame* msgFrame);
-struct MsgFrame* KCreateMsgFramePPC(__r3 struct PrivatePPCBase* PowerPCBase);
-struct MsgFrame* KGetMsgFramePPC(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID KSendMsgFramePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgFrame* msgFrame);
-VOID KFreeMsgFramePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgFrame* msgFrame);
-ULONG KSystemCall(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct SysCall* sc);   /* kernel.c; libinit.c stores its address */
-ULONG KCachedLine(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG line);           /* kernel.c: may the PPC cache this line? (C2) */
-ULONG KICachedLine(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG line);          /* kernel.c: may its instruction cache? (BAT3) */
-ULONG CallKernel(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct SysCall* sc);    /* supportppc.c: "sc", or KSystemCall in a handler */
-LONG StricmpPPC(__r3 STRPTR string1, __r4 STRPTR string2);
-VOID CauseDECInterrupt(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID MergeIntMsgs(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgPortPPC* port);
-VOID InsertOnPri(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct List* list, __r5 struct TaskPPC* myTask);
-VOID HandleMsgs(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID HandleDeferred(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID SwitchPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct iframe* iframe);
-void TaskCheck(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID SystemStart(__r3 struct PrivatePPCBase* PowerPCBase);
-void DispatchPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgFrame* newtask);
-void StartTask(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgFrame* myFrame);
-void KillTask(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgFrame* myFrame);
-ULONG CommonExcHandler(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct iframe* iframe, __r5 struct List* excList);
-void CommonExcError(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct iframe* iframe);
-VOID CPUStats(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID FlushDCache(__r3 struct PrivatePPCBase* PowerPCBase, __r4 ULONG withL2);
+ULONG CheckExcSignal(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* myTask, ULONG signal);
+VOID GetBATs(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* task);
+VOID StoreBATs(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* task);
+VOID MoveToBAT(ULONG BATnumber, struct BATArray* batArray);
+VOID MoveFromBAT(ULONG BATnumber, struct BATArray* batArray);
+struct MsgFrame* CreateMsgFramePPC(struct PrivatePPCBase* PowerPCBase);
+struct MsgFrame* GetMsgFramePPC(struct PrivatePPCBase* PowerPCBase);
+VOID SendMsgFramePPC(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* msgFrame);
+VOID FreeMsgFramePPC(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* msgFrame);
+struct MsgFrame* KCreateMsgFramePPC(struct PrivatePPCBase* PowerPCBase);
+struct MsgFrame* KGetMsgFramePPC(struct PrivatePPCBase* PowerPCBase);
+VOID KSendMsgFramePPC(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* msgFrame);
+VOID KFreeMsgFramePPC(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* msgFrame);
+ULONG KSystemCall(struct PrivatePPCBase* PowerPCBase, struct SysCall* sc);   /* kernel.c; libinit.c stores its address */
+ULONG KCachedLine(struct PrivatePPCBase* PowerPCBase, ULONG line);           /* kernel.c: may the PPC cache this line? (C2) */
+ULONG KICachedLine(struct PrivatePPCBase* PowerPCBase, ULONG line);          /* kernel.c: may its instruction cache? (BAT3) */
+ULONG CallKernel(struct PrivatePPCBase* PowerPCBase, struct SysCall* sc);    /* supportppc.c: "sc", or KSystemCall in a handler */
+LONG StricmpPPC(STRPTR string1, STRPTR string2);
+VOID CauseDECInterrupt(struct PrivatePPCBase* PowerPCBase);
+VOID MergeIntMsgs(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port);
+VOID InsertOnPri(struct PrivatePPCBase* PowerPCBase, struct List* list, struct TaskPPC* myTask);
+VOID HandleMsgs(struct PrivatePPCBase* PowerPCBase);
+VOID HandleDeferred(struct PrivatePPCBase* PowerPCBase);
+VOID SwitchPPC(struct PrivatePPCBase* PowerPCBase, struct iframe* iframe);
+void TaskCheck(struct PrivatePPCBase* PowerPCBase);
+VOID SystemStart(struct PrivatePPCBase* PowerPCBase);
+void DispatchPPC(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* newtask);
+void StartTask(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* myFrame);
+void KillTask(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* myFrame);
+ULONG CommonExcHandler(struct PrivatePPCBase* PowerPCBase, struct iframe* iframe, struct List* excList);
+void CommonExcError(struct PrivatePPCBase* PowerPCBase, struct iframe* iframe);
+VOID CPUStats(struct PrivatePPCBase* PowerPCBase);
+VOID FlushDCache(struct PrivatePPCBase* PowerPCBase, ULONG withL2);
 VOID L2InvWait(VOID);
 VOID EndTask(VOID);
-ULONG GetLen(__r3 STRPTR string);
-STRPTR CopyStr(__r3 APTR source, __r4 APTR dest);
-ULONG SmallExcHandler(__r3 struct ExcData* data, __r4 struct iframe* iframe);
+ULONG GetLen(STRPTR string);
+STRPTR CopyStr(APTR source, APTR dest);
+ULONG SmallExcHandler(struct ExcData* data, struct iframe* iframe);
 ULONG DoAlign(struct iframe* iframe, ULONG SRR0);
 ULONG DoDataStore(struct iframe* iframe, ULONG SRR0, struct DataMsg* data);
 ULONG FinDataStore(ULONG value, struct iframe* iframe, ULONG SRR0, struct DataMsg* data);
 VOID SwapStack(ULONG oldspupper, ULONG newspupper);
-APTR AllocatePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MemHeader* memHeader, __r5 ULONG byteSize, __r6 ULONG flags);
-ULONG DeallocatePPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MemHeader* memHeader, __r5 APTR memoryBlock, __r6 ULONG byteSize);
-VOID PerformPad(__r3 struct RDFData* rdfData, __r4 ULONG flag, __r5 APTR (*putchproc)(), __r6 LONG prependNum);
-VOID MakeHex(__r3 struct RDFData* rdfData, __r4 ULONG flag, __r5 LONG value);
-VOID MakeDecimal(__r3 struct RDFData* rdfData, __r4 BOOL sign, __r5 LONG value);
-LONG AdjustParam(__r3 struct RDFData* rdfData, __r4 ULONG flag);
-LONG AdjustParamInt(__r3 struct RDFData* rdfData);
-ULONG getNum(__r3 struct RDFData* rdfData);
+APTR AllocatePPC(struct PrivatePPCBase* PowerPCBase, struct MemHeader* memHeader, ULONG byteSize, ULONG flags);
+ULONG DeallocatePPC(struct PrivatePPCBase* PowerPCBase, struct MemHeader* memHeader, APTR memoryBlock, ULONG byteSize);
+VOID PerformPad(struct RDFData* rdfData, ULONG flag, APTR (*putchproc)(), LONG prependNum);
+VOID MakeHex(struct RDFData* rdfData, ULONG flag, LONG value);
+VOID MakeDecimal(struct RDFData* rdfData, BOOL sign, LONG value);
+LONG AdjustParam(struct RDFData* rdfData, ULONG flag);
+LONG AdjustParamInt(struct RDFData* rdfData);
+ULONG getNum(struct RDFData* rdfData);
 VOID SetFPExc(VOID);
 VOID FinalCalc(ULONG counter, ULONG tbu, ULONG tbl, ULONG value1, ULONG value2, struct WaitTime* myWait);
 ULONG Calculator(ULONG value1, ULONG value2, ULONG value3);
-VOID FreeAllExcMem(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct ExcInfo* excInfo);
-VOID AddExcList(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct ExcInfo* excInfo, __r5 struct ExcData* newData, __r6 ULONG* currExc, __r7 ULONG flag);
-VOID LinkExcList(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct ExcInfo* excInfo);
+VOID FreeAllExcMem(struct PrivatePPCBase* PowerPCBase, struct ExcInfo* excInfo);
+VOID AddExcList(struct PrivatePPCBase* PowerPCBase, struct ExcInfo* excInfo, struct ExcData* newData, ULONG* currExc, ULONG flag);
+VOID LinkExcList(struct PrivatePPCBase* PowerPCBase, struct ExcInfo* excInfo);
 VOID FPE_Enable(ULONG value);
 VOID FPE_Disable(ULONG value);
-VOID ForbidPPC(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID PermitPPC(__r3 struct PrivatePPCBase* PowerPCBase);
-VOID RunCPP(__r3 struct iframe* frame, __r4 ULONG Code, __r5 APTR args);
-VOID SetupRunPPC(__r3 struct PrivatePPCBase* PowerPCBase, __r4 struct MsgFrame* myFrame);
+VOID ForbidPPC(struct PrivatePPCBase* PowerPCBase);
+VOID PermitPPC(struct PrivatePPCBase* PowerPCBase);
+VOID RunCPP(struct iframe* frame, ULONG Code, APTR args);
+VOID SetupRunPPC(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* myFrame);
 VOID FlushICache(VOID);
 ULONG* GetDecTable(VOID);
 ULONG* GetNiceTable(VOID);

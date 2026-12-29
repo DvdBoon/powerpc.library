@@ -26,6 +26,7 @@
 #include "constants.h"
 #include "libstructs.h"
 #include "Internalsppc.h"
+#define PRIRULE PPCFUNCTION
 #include "prirule.h"
 #pragma pack(pop)
 
@@ -44,7 +45,7 @@
  * original compares them with cmpw, so a task past its share read as about
  * 4.29 billion here and sorted to the front of the ready list.
  */
-PPCFUNCTION VOID InsertOnPri(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct List* list, __reg("r5") struct TaskPPC* myTask)
+PPCFUNCTION VOID InsertOnPri(struct PrivatePPCBase* PowerPCBase, struct List* list, struct TaskPPC* myTask)
 {
     priInsert(PowerPCBase, (struct MinList*)list, myTask);
     return;
@@ -56,7 +57,7 @@ PPCFUNCTION VOID InsertOnPri(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 *
 *********************************************************************************************/
 
-PPCFUNCTION APTR AllocVec68K(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG size, __reg("r5") ULONG flags)
+PPCFUNCTION APTR AllocVec68K(struct PrivatePPCBase* PowerPCBase, ULONG size, ULONG flags)
 {
 	APTR memBlock = NULL;
 
@@ -79,7 +80,7 @@ PPCFUNCTION APTR AllocVec68K(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID FreeVec68K(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") APTR memBlock)
+PPCFUNCTION VOID FreeVec68K(struct PrivatePPCBase* PowerPCBase, APTR memBlock)
 {
     myRun68KLowLevel(PowerPCBase, (ULONG)PowerPCBase, _LVOFreeVec32, 0, (ULONG)memBlock, 0, 0);
 
@@ -92,7 +93,7 @@ PPCFUNCTION VOID FreeVec68K(__reg("r3") struct PrivatePPCBase* PowerPCBase, __re
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID ForbidPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCFUNCTION VOID ForbidPPC(struct PrivatePPCBase* PowerPCBase)
 {
     PowerPCBase->pp_FlagForbid = 1;
 
@@ -105,7 +106,7 @@ PPCFUNCTION VOID ForbidPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase)
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID PermitPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCFUNCTION VOID PermitPPC(struct PrivatePPCBase* PowerPCBase)
 {
     PowerPCBase->pp_FlagForbid = 0;
 
@@ -118,7 +119,7 @@ PPCFUNCTION VOID PermitPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase)
 *
 *********************************************************************************************/
 
-PPCFUNCTION ULONG CallKernel(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SysCall* sc)
+PPCFUNCTION ULONG CallKernel(struct PrivatePPCBase* PowerPCBase, struct SysCall* sc)
 {
     /*
      * IN AN EXCEPTION HANDLER, CALL THE KERNEL; DO NOT TRAP INTO IT AGAIN. The
@@ -133,7 +134,7 @@ PPCFUNCTION ULONG CallKernel(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
      */
     if ((PowerPCBase->pp_ExceptionMode) && (PowerPCBase->pp_KSystemCall))
     {
-        return ((ULONG (*)(__reg("r3") struct PrivatePPCBase*, __reg("r4") struct SysCall*))PowerPCBase->pp_KSystemCall)(PowerPCBase, sc);
+        return ((ULONG (*)(struct PrivatePPCBase*, struct SysCall*))PowerPCBase->pp_KSystemCall)(PowerPCBase, sc);
     }
     return SystemCall(sc);
 }
@@ -144,7 +145,7 @@ PPCFUNCTION ULONG CallKernel(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct MsgFrame* CreateMsgFramePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCFUNCTION struct MsgFrame* CreateMsgFramePPC(struct PrivatePPCBase* PowerPCBase)
 {
 	struct SysCall sc;
     sc.sc_Function = SC_CREATEMSG;
@@ -171,7 +172,7 @@ PPCFUNCTION struct MsgFrame* CreateMsgFramePPC(__reg("r3") struct PrivatePPCBase
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct MsgFrame* GetMsgFramePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCFUNCTION struct MsgFrame* GetMsgFramePPC(struct PrivatePPCBase* PowerPCBase)
 {
     struct SysCall sc;
     sc.sc_Function = SC_GETMSG;
@@ -187,7 +188,7 @@ PPCFUNCTION struct MsgFrame* GetMsgFramePPC(__reg("r3") struct PrivatePPCBase* P
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID SendMsgFramePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgFrame* msgFrame)
+PPCFUNCTION VOID SendMsgFramePPC(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* msgFrame)
 {
 	struct SysCall sc;
     sc.sc_Function = SC_SENDMSG;
@@ -204,7 +205,7 @@ PPCFUNCTION VOID SendMsgFramePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID FreeMsgFramePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgFrame* msgFrame)
+PPCFUNCTION VOID FreeMsgFramePPC(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* msgFrame)
 {
 	struct SysCall sc;
     sc.sc_Function = SC_FREEMSG;
@@ -221,7 +222,7 @@ PPCFUNCTION VOID FreeMsgFramePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG StricmpPPC(__reg("r3") STRPTR string1, __reg("r4") STRPTR string2)
+PPCFUNCTION LONG StricmpPPC(STRPTR string1, STRPTR string2)
 {
     LONG result = 0;
 	ULONG offset = 0;
@@ -277,7 +278,7 @@ PPCFUNCTION LONG StricmpPPC(__reg("r3") STRPTR string1, __reg("r4") STRPTR strin
 *
 *********************************************************************************************/
 
-PPCFUNCTION ULONG GetLen(__reg("r3") STRPTR string)
+PPCFUNCTION ULONG GetLen(STRPTR string)
 {
 	ULONG offset = 0;
 
@@ -294,7 +295,7 @@ PPCFUNCTION ULONG GetLen(__reg("r3") STRPTR string)
 *
 *********************************************************************************************/
 
-PPCFUNCTION STRPTR CopyStr(__reg("r3") APTR source, __reg("r4") APTR dest)
+PPCFUNCTION STRPTR CopyStr(APTR source, APTR dest)
 {
 	ULONG offset = -1;
 
@@ -318,7 +319,7 @@ PPCFUNCTION STRPTR CopyStr(__reg("r3") APTR source, __reg("r4") APTR dest)
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID CauseDECInterrupt(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCFUNCTION VOID CauseDECInterrupt(struct PrivatePPCBase* PowerPCBase)
 {
 	ULONG key;
 
@@ -346,7 +347,7 @@ PPCFUNCTION VOID CauseDECInterrupt(__reg("r3") struct PrivatePPCBase* PowerPCBas
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID MergeIntMsgs(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgPortPPC* port)
+PPCFUNCTION VOID MergeIntMsgs(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port)
 {
     struct List* intList = &port->mp_IntMsg;
 
@@ -382,7 +383,7 @@ PPCFUNCTION VOID MergeIntMsgs(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION ULONG CheckExcSignal(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct TaskPPC* myTask, __reg("r5") ULONG signal)
+PPCFUNCTION ULONG CheckExcSignal(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* myTask, ULONG signal)
 {
 	ULONG sigmask;
 
@@ -425,8 +426,8 @@ PPCFUNCTION ULONG CheckExcSignal(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION APTR AllocatePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MemHeader* memHeader, __reg("r5") ULONG byteSize,
-                             __reg("r6") ULONG flags)
+PPCFUNCTION APTR AllocatePPC(struct PrivatePPCBase* PowerPCBase, struct MemHeader* memHeader, ULONG byteSize,
+                             ULONG flags)
 {
     struct DebugArgs args;
     args.db_Function = 66 | (2<<8) | (1<<16) | (3<<17);
@@ -509,8 +510,8 @@ PPCFUNCTION APTR AllocatePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 *
 *********************************************************************************************/
 
-PPCFUNCTION ULONG DeallocatePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MemHeader* memHeader,
-                   __reg("r5") APTR memoryBlock, __reg("r6") ULONG byteSize)
+PPCFUNCTION ULONG DeallocatePPC(struct PrivatePPCBase* PowerPCBase, struct MemHeader* memHeader,
+                   APTR memoryBlock, ULONG byteSize)
 {
 	struct DebugArgs args;
     args.db_Function = 67 | (3<<8) | (1<<16) | (3<<17);
@@ -597,7 +598,7 @@ PPCFUNCTION ULONG DeallocatePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, 
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID printDebug(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct DebugArgs* args)
+PPCFUNCTION VOID printDebug(struct PrivatePPCBase* PowerPCBase, struct DebugArgs* args)
 {
 #if 0
     ULONG* mem = (APTR)(PowerPCBase->pp_PPCMemBase + OFFSET_SYSMEM + 0x100);
@@ -648,7 +649,7 @@ PPCFUNCTION VOID printDebug(__reg("r3") struct PrivatePPCBase* PowerPCBase, __re
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID GetBATs(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct TaskPPC* task)
+PPCFUNCTION VOID GetBATs(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* task)
 {
     ULONG key = mySuper(PowerPCBase);
 
@@ -673,7 +674,7 @@ PPCFUNCTION VOID GetBATs(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID StoreBATs(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct TaskPPC* task)
+PPCFUNCTION VOID StoreBATs(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* task)
 {
     ULONG key = mySuper(PowerPCBase);
     struct BATArray* store = (struct BATArray*)task->tp_BATStorage;
@@ -716,7 +717,7 @@ PPCFUNCTION VOID StoreBATs(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID MoveToBAT(__reg("r3") ULONG BATnumber, __reg("r4") struct BATArray* batArray)
+PPCFUNCTION VOID MoveToBAT(ULONG BATnumber, struct BATArray* batArray)
 {
     switch (BATnumber)
     {
@@ -750,7 +751,7 @@ PPCFUNCTION VOID MoveToBAT(__reg("r3") ULONG BATnumber, __reg("r4") struct BATAr
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID MoveFromBAT(__reg("r3") ULONG BATnumber, __reg("r4") struct BATArray* batArray)
+PPCFUNCTION VOID MoveFromBAT(ULONG BATnumber, struct BATArray* batArray)
 {
     switch (BATnumber)
     {
@@ -784,7 +785,7 @@ PPCFUNCTION VOID MoveFromBAT(__reg("r3") ULONG BATnumber, __reg("r4") struct BAT
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID SystemStart(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCFUNCTION VOID SystemStart(struct PrivatePPCBase* PowerPCBase)
 {
     struct TaskPPC* myTask;
     APTR myPool;
@@ -859,7 +860,7 @@ PPCFUNCTION VOID SystemStart(__reg("r3") struct PrivatePPCBase* PowerPCBase)
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID FreeAllExcMem(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct ExcInfo* myInfo)
+PPCFUNCTION VOID FreeAllExcMem(struct PrivatePPCBase* PowerPCBase, struct ExcInfo* myInfo)
 {
     APTR myData;
 
@@ -920,7 +921,7 @@ PPCFUNCTION VOID FreeAllExcMem(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID AddExcList(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct ExcInfo* excInfo, __reg("r5") struct ExcData* newData, __reg("r6") ULONG* currExc, __reg("r7") ULONG flag)
+PPCFUNCTION VOID AddExcList(struct PrivatePPCBase* PowerPCBase, struct ExcInfo* excInfo, struct ExcData* newData, ULONG* currExc, ULONG flag)
 {
     /*
      * FILLS THE ENTRY AND RECORDS IT IN excInfo; LinkExcList below links it
@@ -944,7 +945,7 @@ PPCFUNCTION VOID AddExcList(__reg("r3") struct PrivatePPCBase* PowerPCBase, __re
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID LinkExcList(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct ExcInfo* excInfo)
+PPCFUNCTION VOID LinkExcList(struct PrivatePPCBase* PowerPCBase, struct ExcInfo* excInfo)
 {
     /*
      * EVERY ENTRY AT ONCE, AFTER THE LAST ALLOCATION (E1): one pp_Mutex
@@ -988,7 +989,7 @@ PPCFUNCTION VOID LinkExcList(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID SetupRunPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgFrame* myFrame)
+PPCFUNCTION VOID SetupRunPPC(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* myFrame)
 {
     while (!(LockMutexPPC((volatile ULONG)&PowerPCBase->pp_Mutex)));
 
@@ -1012,12 +1013,8 @@ PPCFUNCTION VOID SetupRunPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
     {
         if (currSnoop->sd_Type == SNOOP_START)
         {
-            ULONG (*runSnoop)(__reg("r2") ULONG, __reg("r3") struct TaskPPC*,
-            __reg("r4") ULONG, __reg("r5") struct Task*,
-            __reg("r6") ULONG) = currSnoop->sd_Code;
-            ULONG tempR2 = getR2();
-            runSnoop(currSnoop->sd_Data, myTask, myCode, (struct Task*)myFrame->mf_Arg[2], CREATOR_68K);
-            storeR2(tempR2);
+            CallExternal((APTR)currSnoop->sd_Code, (ULONG)currSnoop->sd_Data,
+                         (ULONG)myTask, myCode, myFrame->mf_Arg[2], CREATOR_68K);
         }
         currSnoop = nextSnoop;
     }
@@ -1034,7 +1031,7 @@ PPCFUNCTION VOID SetupRunPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
      * handler for the other sites and the reasoning */
     myTask->tp_Task.tc_SigAlloc = myFrame->mf_Arg[1];
 
-    struct iframe storeFrame;
+    struct iframe storeFrame __attribute__((aligned(16)));      //RunCPP stores the FPRs in it with stfd
 
     RunCPP((struct iframe*)&storeFrame, myCode, &myFrame->mf_PPCArgs);
 
@@ -1069,7 +1066,7 @@ PPCFUNCTION VOID SetupRunPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID StartTask(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgFrame* myFrame)
+PPCFUNCTION VOID StartTask(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* myFrame)
 {
 #ifdef G4_EARLY_VEC
     /* The early-VEC test: the task's switch-on happens here, first thing,
@@ -1156,7 +1153,7 @@ PPCFUNCTION VOID EndTask(VOID)
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID KillTask(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgFrame* myFrame)
+PPCFUNCTION VOID KillTask(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* myFrame)
 {
     FreeMsgFramePPC(PowerPCBase, myFrame);
 
@@ -1171,10 +1168,7 @@ PPCFUNCTION VOID KillTask(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg(
     {
         if (currSnoop->sd_Type == SNOOP_EXIT)
         {
-            ULONG tempR2 = getR2();
-            ULONG (*runSnoop)(__reg("r2") ULONG, __reg("r3") struct TaskPPC*) = currSnoop->sd_Code;
-            runSnoop(currSnoop->sd_Data, PPCtask);
-            storeR2(tempR2);
+            CallExternal((APTR)currSnoop->sd_Code, (ULONG)currSnoop->sd_Data, (ULONG)PPCtask, 0, 0, 0);
         }
         currSnoop = nextSnoop;
     }
@@ -1204,7 +1198,7 @@ PPCFUNCTION VOID KillTask(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg(
 *
 *********************************************************************************************/
 
-PPCFUNCTION ULONG getNum(__reg("r3") struct RDFData* rdfData)
+PPCFUNCTION ULONG getNum(struct RDFData* rdfData)
 {
     ULONG result = 0;
 
@@ -1229,7 +1223,7 @@ PPCFUNCTION ULONG getNum(__reg("r3") struct RDFData* rdfData)
 
 /********************************************************************************************/
 
-PPCFUNCTION LONG AdjustParamInt(__reg("r3") struct RDFData* rdfData)
+PPCFUNCTION LONG AdjustParamInt(struct RDFData* rdfData)
 {
     ULONG* mem = (ULONG*)rdfData->rd_DataStream;
     LONG value = mem[0];
@@ -1240,7 +1234,7 @@ PPCFUNCTION LONG AdjustParamInt(__reg("r3") struct RDFData* rdfData)
 
 /********************************************************************************************/
 
-PPCFUNCTION LONG AdjustParam(__reg("r3") struct RDFData* rdfData, __reg("r4") ULONG flag)
+PPCFUNCTION LONG AdjustParam(struct RDFData* rdfData, ULONG flag)
 {
     if (flag & RDFF_LONG)
     {
@@ -1259,7 +1253,7 @@ PPCFUNCTION LONG AdjustParam(__reg("r3") struct RDFData* rdfData, __reg("r4") UL
 
 /********************************************************************************************/
 
-PPCFUNCTION VOID MakeDecimal(__reg("r3") struct RDFData* rdfData, __reg("r4") BOOL sign, __reg("r5") LONG value)
+PPCFUNCTION VOID MakeDecimal(struct RDFData* rdfData, BOOL sign, LONG value)
 {
     if ((sign) && (value < 0))
     {
@@ -1295,7 +1289,7 @@ PPCFUNCTION VOID MakeDecimal(__reg("r3") struct RDFData* rdfData, __reg("r4") BO
 
 /********************************************************************************************/
 
-PPCFUNCTION VOID MakeHex(__reg("r3") struct RDFData* rdfData, __reg("r4") ULONG flag, __reg("r5") LONG value)
+PPCFUNCTION VOID MakeHex(struct RDFData* rdfData, ULONG flag, LONG value)
 {
     ULONG iterations, currNibble;
     ULONG mySwitch = 0;
@@ -1349,7 +1343,7 @@ PPCFUNCTION VOID MakeHex(__reg("r3") struct RDFData* rdfData, __reg("r4") ULONG 
 
 /********************************************************************************************/
 
-PPCFUNCTION VOID PerformPad(__reg("r3") struct RDFData* rdfData, __reg("r4") ULONG flag, __reg("r5") APTR (*putchproc)(), __reg("r6") LONG prependNum)
+PPCFUNCTION VOID PerformPad(struct RDFData* rdfData, ULONG flag, APTR (*putchproc)(), LONG prependNum)
 {
     UBYTE currChar;
     UBYTE useChar;
@@ -1363,7 +1357,7 @@ PPCFUNCTION VOID PerformPad(__reg("r3") struct RDFData* rdfData, __reg("r4") ULO
             rdfData->rd_TruncateNum -= 1;
             if (putchproc)
             {
-                rdfData->rd_PutChData = putchproc(rdfData->rd_PutChData, currChar);
+                rdfData->rd_PutChData = CallPutCh(putchproc, rdfData->rd_PutChData, currChar);
             }
             else
             {
@@ -1384,7 +1378,7 @@ PPCFUNCTION VOID PerformPad(__reg("r3") struct RDFData* rdfData, __reg("r4") ULO
         {
             if (putchproc)
             {
-                rdfData->rd_PutChData  = putchproc(rdfData->rd_PutChData, useChar);
+                rdfData->rd_PutChData = CallPutCh(putchproc, rdfData->rd_PutChData, useChar);
             }
             else
             {

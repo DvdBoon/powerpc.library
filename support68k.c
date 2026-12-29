@@ -249,7 +249,7 @@ struct dsiInfo
 struct dsiInfo di[10];
 
 
-ULONG countDSI(__reg("d0") ULONG dsi_Address)
+ULONG countDSI(ULONG dsi_Address __asm("d0"))
 {
     ULONG init = 0;
     ULONG result = 1;
@@ -388,7 +388,7 @@ struct MirrorTask* FindMirror(struct PrivatePPCBase* PowerPCBase, struct Task* t
     return found;
 }
 
-void commonRemTask(__reg("a1") struct Task* myTask, __reg("d0") ULONG flag, __reg("a6") struct ExecBase* SysBase)
+void commonRemTask(struct Task* myTask __asm("a1"), ULONG flag __asm("d0"), struct ExecBase* SysBase __asm("a6"))
 {
     if (!(myTask))
     {
@@ -508,9 +508,9 @@ PATCH68K void SysExitHelper(void)
 
 /********************************************************************************************/
 
-PATCH68K void patchRemTask(__reg("a1") struct Task* myTask, __reg("a6") struct ExecBase* SysBase)
+PATCH68K void patchRemTask(struct Task* myTask __asm("a1"), struct ExecBase* SysBase __asm("a6"))
 {
-    void (*RemTask_ptr)(__reg("a1") struct Task*, __reg("a6") struct ExecBase*) = OldRemTask;
+    void (*RemTask_ptr)(struct Task* __asm("a1"), struct ExecBase* __asm("a6")) = OldRemTask;
 
     commonRemTask (myTask, 0, SysBase);
 
@@ -564,11 +564,11 @@ PATCH68K void DefaultExitCode(void)
 #define ROM_START       0x00F80000UL
 #define ROM_END         0x00FFFFFFUL
 
-PATCH68K APTR patchAddTask(__reg("a1") struct Task* myTask, __reg("a2") APTR initialPC,
-                  __reg("a3") APTR finalPC, __reg("a6") struct ExecBase* SysBase)
+PATCH68K APTR patchAddTask(struct Task* myTask __asm("a1"), APTR initialPC __asm("a2"),
+                  APTR finalPC __asm("a3"), struct ExecBase* SysBase __asm("a6"))
 {
-    APTR (*AddTask_ptr)(__reg("a1") struct Task*, __reg("a2") APTR,
-    __reg("a3") APTR, __reg("a6") struct ExecBase*) = OldAddTask;
+    APTR (*AddTask_ptr)(struct Task* __asm("a1"), APTR __asm("a2"),
+    APTR __asm("a3"), struct ExecBase* __asm("a6")) = OldAddTask;
 
     if (myTask->tc_Node.ln_Type == NT_PROCESS)
     {
@@ -667,11 +667,11 @@ static UBYTE swapTaskFlags(struct ExecBase* SysBase, UBYTE mask, UBYTE flags)
     return (UBYTE)(oldFlags & mask);
 }
 
-PATCH68K struct MsgPort* patchCreateProc(__reg("d1") STRPTR name, __reg("d2") LONG pri, __reg("d3") BPTR segList,
-                  __reg("d4") LONG stackSize, __reg("a6") struct DosLibrary* DOSBase)
+PATCH68K struct MsgPort* patchCreateProc(STRPTR name __asm("d1"), LONG pri __asm("d2"), BPTR segList __asm("d3"),
+                  LONG stackSize __asm("d4"), struct DosLibrary* DOSBase __asm("a6"))
 {
-    struct MsgPort* (*CreateProc_ptr)(__reg("d1") STRPTR, __reg("d2") LONG, __reg("d3") BPTR,
-                  __reg("d4") LONG, __reg("a6") struct DosLibrary*) = OldCreateProc;
+    struct MsgPort* (*CreateProc_ptr)(STRPTR __asm("d1"), LONG __asm("d2"), BPTR __asm("d3"),
+                  LONG __asm("d4"), struct DosLibrary* __asm("a6")) = OldCreateProc;
 
     struct MsgPort* newPort;
     UBYTE oldFlags = swapTaskFlags(mySysBase, TF_WARN, TF_WARN);
@@ -683,9 +683,9 @@ PATCH68K struct MsgPort* patchCreateProc(__reg("d1") STRPTR name, __reg("d2") LO
     return newPort;
 }
 
-PATCH68K struct Process* patchCreateNewProc(__reg("d1") struct TagItem* tags, __reg("a6") struct DosLibrary* DOSBase)
+PATCH68K struct Process* patchCreateNewProc(struct TagItem* tags __asm("d1"), struct DosLibrary* DOSBase __asm("a6"))
 {
-    struct Process* (*CreateNewProc_ptr)(__reg("d1") struct TagItem*, __reg("a6") struct DosLibrary*) = OldCreateNewProc;
+    struct Process* (*CreateNewProc_ptr)(struct TagItem* __asm("d1"), struct DosLibrary* __asm("a6")) = OldCreateNewProc;
 
     struct Process* newProcess;
     UBYTE oldFlags = swapTaskFlags(mySysBase, TF_WARN, TF_WARN);
@@ -702,11 +702,11 @@ PATCH68K struct Process* patchCreateNewProc(__reg("d1") struct TagItem* tags, __
  * TF_PPC is off instead: the stack that RunCommand makes is in Amiga memory, and
  * the command gets TF_PPC when it opens this library.
  */
-PATCH68K LONG patchRunCommand(__reg("d1") BPTR seg, __reg("d2") LONG stackSize, __reg("d3") STRPTR params,
-                  __reg("d4") LONG paramLen, __reg("a6") struct DosLibrary* DOSBase)
+PATCH68K LONG patchRunCommand(BPTR seg __asm("d1"), LONG stackSize __asm("d2"), STRPTR params __asm("d3"),
+                  LONG paramLen __asm("d4"), struct DosLibrary* DOSBase __asm("a6"))
 {
-    LONG (*RunCommand_ptr)(__reg("d1") BPTR, __reg("d2") LONG, __reg("d3") STRPTR,
-                  __reg("d4") LONG, __reg("a6") struct DosLibrary*) = OldRunCommand;
+    LONG (*RunCommand_ptr)(BPTR __asm("d1"), LONG __asm("d2"), STRPTR __asm("d3"),
+                  LONG __asm("d4"), struct DosLibrary* __asm("a6")) = OldRunCommand;
 
     LONG result;
     UBYTE oldFlags = swapTaskFlags(mySysBase, TF_PPC, 0);
@@ -719,10 +719,10 @@ PATCH68K LONG patchRunCommand(__reg("d1") BPTR seg, __reg("d2") LONG stackSize, 
 }
 
 /* a Shell and its commands: no TF_PPC for the new process, see above */
-PATCH68K LONG patchSystemTagList(__reg("d1") STRPTR command, __reg("d2") struct TagItem* tags,
-                  __reg("a6") struct DosLibrary* DOSBase)
+PATCH68K LONG patchSystemTagList(STRPTR command __asm("d1"), struct TagItem* tags __asm("d2"),
+                  struct DosLibrary* DOSBase __asm("a6"))
 {
-    LONG (*SystemTagList_ptr)(__reg("d1") STRPTR, __reg("d2") struct TagItem*, __reg("a6") struct DosLibrary*) = OldSystemTagList;
+    LONG (*SystemTagList_ptr)(STRPTR __asm("d1"), struct TagItem* __asm("d2"), struct DosLibrary* __asm("a6")) = OldSystemTagList;
 
     LONG result;
     UBYTE oldFlags = swapTaskFlags(mySysBase, TF_WARN | TF_PPC, TF_WARN);
@@ -845,10 +845,10 @@ void Run68KCall(struct ExecBase* SysBase, struct PPCArgs* args)
  *
  * WarpOS has no AllocMem patch. tests/patches68k.c.
  */
-PATCH68K APTR patchAllocMem(__reg("d0") ULONG byteSize, __reg("d1") ULONG attributes,
-                   __reg("a6") struct ExecBase* SysBase)
+PATCH68K APTR patchAllocMem(ULONG byteSize __asm("d0"), ULONG attributes __asm("d1"),
+                   struct ExecBase* SysBase __asm("a6"))
 {
-    APTR (*AllocMem_ptr)(__reg("d0") ULONG, __reg("d1") ULONG, __reg("a6") struct ExecBase*) = OldAllocMem;
+    APTR (*AllocMem_ptr)(ULONG __asm("d0"), ULONG __asm("d1"), struct ExecBase* __asm("a6")) = OldAllocMem;
 
     USHORT testAttr = (USHORT)attributes;
 
@@ -1142,7 +1142,7 @@ static BOOL namesInFile(struct ExecBase* SysBase, struct DosLibrary* DOSBase, BP
     return (BOOL)((found) || (first) || (got < 0));
 }
 
-LONG ReadFunc(__reg("d1") BPTR readhandle, __reg("d2") APTR buffer, __reg("d3") LONG length, __reg("a6") struct DosLibrary* DOSBase)
+LONG ReadFunc(BPTR readhandle __asm("d1"), APTR buffer __asm("d2"), LONG length __asm("d3"), struct DosLibrary* DOSBase __asm("a6"))
 {
     LONG result;
     struct ExecBase* SysBase = mySysBase;
@@ -1185,7 +1185,7 @@ LONG ReadFunc(__reg("d1") BPTR readhandle, __reg("d2") APTR buffer, __reg("d3") 
 
 /********************************************************************************************/
 
-APTR AllocFunc(__reg("d0") ULONG size, __reg("d1") ULONG flags, __reg("a6") struct ExecBase* SysBase)
+APTR AllocFunc(ULONG size __asm("d0"), ULONG flags __asm("d1"), struct ExecBase* SysBase __asm("a6"))
 {
     APTR memBlock;
 
@@ -1212,7 +1212,7 @@ APTR AllocFunc(__reg("d0") ULONG size, __reg("d1") ULONG flags, __reg("a6") stru
     return memBlock;
 }
 
-void FreeFunc(__reg("a1") APTR memory, __reg("d0") ULONG size, __reg("a6") struct ExecBase* SysBase)
+void FreeFunc(APTR memory __asm("a1"), ULONG size __asm("d0"), struct ExecBase* SysBase __asm("a6"))
 {
     FreeMem(memory, size);
 
@@ -1410,9 +1410,9 @@ BPTR myLoader(STRPTR name) // -1 = try normal 0 = fail
 
 /********************************************************************************************/
 
-PATCH68K BPTR patchLoadSeg(__reg("d1") STRPTR name, __reg("a6") struct DosLibrary* DOSBase)
+PATCH68K BPTR patchLoadSeg(STRPTR name __asm("d1"), struct DosLibrary* DOSBase __asm("a6"))
 {
-    BPTR (*LoadSeg_ptr)(__reg("d1") STRPTR, __reg("a6") struct DosLibrary*) = OldLoadSeg;
+    BPTR (*LoadSeg_ptr)(STRPTR __asm("d1"), struct DosLibrary* __asm("a6")) = OldLoadSeg;
 
     BPTR mySegList;
 
@@ -1427,10 +1427,10 @@ PATCH68K BPTR patchLoadSeg(__reg("d1") STRPTR name, __reg("a6") struct DosLibrar
 
 /********************************************************************************************/
 
-PATCH68K BPTR patchNewLoadSeg(__reg("d1") STRPTR file, __reg("d2") struct TagItem* tags,
-                     __reg("a6") struct DosLibrary* DOSBase)
+PATCH68K BPTR patchNewLoadSeg(STRPTR file __asm("d1"), struct TagItem* tags __asm("d2"),
+                     struct DosLibrary* DOSBase __asm("a6"))
 {
-    BPTR (*NewLoadSeg_ptr)(__reg("d1") STRPTR, __reg("d2") struct TagItem*, __reg("a6") struct DosLibrary*) = OldNewLoadSeg;
+    BPTR (*NewLoadSeg_ptr)(STRPTR __asm("d1"), struct TagItem* __asm("d2"), struct DosLibrary* __asm("a6")) = OldNewLoadSeg;
 
     BPTR mySegList;
     if (tags)
@@ -1870,10 +1870,8 @@ FUNC68K void MasterControl(void)
 					}
 					case ID_LL68:
 					{
-                        ULONG (*DoLL68K_ptr)(__reg("d0") ULONG, __reg("d1") ULONG, __reg("a0") ULONG,
-							 __reg("a1") ULONG, __reg("a6") ULONG) =
-							 (APTR)(myFrame->mf_PPCArgs.PP_Regs[0] + myFrame->mf_PPCArgs.PP_Regs[1]);
-						ULONG result = (*DoLL68K_ptr)(myFrame->mf_PPCArgs.PP_Regs[4], myFrame->mf_PPCArgs.PP_Regs[5],
+                        ULONG result = CallLibrary68K((APTR)(myFrame->mf_PPCArgs.PP_Regs[0] + myFrame->mf_PPCArgs.PP_Regs[1]),
+								myFrame->mf_PPCArgs.PP_Regs[4], myFrame->mf_PPCArgs.PP_Regs[5],
 								myFrame->mf_PPCArgs.PP_Regs[2], myFrame->mf_PPCArgs.PP_Regs[3],
 								myFrame->mf_PPCArgs.PP_Regs[0]);
 						struct MsgFrame* newFrame = CreateMsgFrame(PowerPCBase);
@@ -1890,7 +1888,7 @@ FUNC68K void MasterControl(void)
 					case ID_____:
 					{
 						
-                        void (*FreeMem_ptr)(__reg("d0") ULONG, __reg("a1") ULONG, __reg("a6") struct ExecBase*) =
+                        void (*FreeMem_ptr)(ULONG __asm("d0"), ULONG __asm("a1"), struct ExecBase* __asm("a6")) =
 							 (APTR)(myFrame->mf_PPCArgs.PP_Regs[0] + myFrame->mf_PPCArgs.PP_Regs[1]);
 						(*FreeMem_ptr)(myFrame->mf_PPCArgs.PP_Regs[4], myFrame->mf_PPCArgs.PP_Regs[3], SysBase);
 						FreeMsgFrame(PowerPCBase, myFrame);
@@ -2084,7 +2082,7 @@ static struct MirrorTask* MirrorOfFrame(struct PrivatePPCBase* PowerPCBase, stru
 *
 *********************************************************************************************/
 
-FUNC68K ULONG GortInt(__reg("a1") APTR data, __reg("a5") APTR code)
+FUNC68K ULONG GortInt(APTR data __asm("a1"), APTR code __asm("a5"))
 {
     struct PrivatePPCBase* PowerPCBase = (struct PrivatePPCBase*)myPPCBase;
     struct ExecBase* SysBase = PowerPCBase->pp_PowerPCBase.PPC_SysLib;
@@ -2243,7 +2241,7 @@ FUNC68K ULONG GortInt(__reg("a1") APTR data, __reg("a5") APTR code)
 				}
 				case ID_GETV:
 				{
-                    myFrame->mf_Arg[0] = *((ULONG*)(myFrame->mf_Arg[1]));
+                    myFrame->mf_Arg[0] = *((volatile ULONG*)(myFrame->mf_Arg[1]));
 #ifdef DEBUG
                     if (!(countDSI(myFrame->mf_Arg[1])))
                     {
@@ -2256,7 +2254,7 @@ FUNC68K ULONG GortInt(__reg("a1") APTR data, __reg("a5") APTR code)
 				}
 				case ID_PUTW:
 				{
-                    *((ULONG*)(myFrame->mf_Arg[1])) = myFrame->mf_Arg[0];
+                    *((volatile ULONG*)(myFrame->mf_Arg[1])) = myFrame->mf_Arg[0];
 					myFrame->mf_Identifier = ID_DONE;
 #ifdef DEBUG
                     countDSI(myFrame->mf_Arg[1]);
@@ -2267,7 +2265,7 @@ FUNC68K ULONG GortInt(__reg("a1") APTR data, __reg("a5") APTR code)
 				}
 				case ID_PUTH:
 				{
-                    *((USHORT*)(myFrame->mf_Arg[1])) = (USHORT)myFrame->mf_Arg[0];
+                    *((volatile USHORT*)(myFrame->mf_Arg[1])) = (USHORT)myFrame->mf_Arg[0];
 					myFrame->mf_Identifier = ID_DONE;
 #ifdef DEBUG
                     countDSI(myFrame->mf_Arg[1]);
@@ -2277,7 +2275,7 @@ FUNC68K ULONG GortInt(__reg("a1") APTR data, __reg("a5") APTR code)
 				}
 				case ID_PUTB:
 				{
-                    *((UBYTE*)(myFrame->mf_Arg[1])) = (UBYTE)myFrame->mf_Arg[0];
+                    *((volatile UBYTE*)(myFrame->mf_Arg[1])) = (UBYTE)myFrame->mf_Arg[0];
 					myFrame->mf_Identifier = ID_DONE;
 #ifdef DEBUG
                     countDSI(myFrame->mf_Arg[1]);
@@ -2313,7 +2311,7 @@ FUNC68K ULONG GortInt(__reg("a1") APTR data, __reg("a5") APTR code)
 *
 *********************************************************************************************/
 
-FUNC68K ULONG ZenInt(__reg("a1") APTR data, __reg("a5") APTR code)
+FUNC68K ULONG ZenInt(APTR data __asm("a1"), APTR code __asm("a5"))
 {
 
     struct PrivatePPCBase* PowerPCBase = (struct PrivatePPCBase*)myPPCBase;
@@ -2422,6 +2420,7 @@ struct MsgFrame* CreateMsgFrameNoClear(struct PrivatePPCBase* PowerPCBase)
                 else
                 {
                     msgFrame = *((ULONG*)tail);
+                    keepOrder();
                     myFIFO->kf_MIIFT = (tail + 4) & 0xffff3fff;
                 }
                 break;
@@ -2497,7 +2496,9 @@ void SendMsgFrame(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* msgFrame)
 
             ULONG head = myFIFO->kf_MIIPH;          //G1 D: once, the 68k's own pointer (17.13b: powerpc.s:2842-2849)
 
+            keepOrder();
             *((ULONG*)head) = (ULONG)msgFrame;
+            keepOrder();                            //the frame, its slot, the pointer that announces it
             myFIFO->kf_MIIPH = (head + 4) & 0xffff3fff;
             if (PowerPCBase->pp_DeviceID == DEVICE_MPC8343E)
             {
@@ -2563,7 +2564,9 @@ void FreeMsgFrame(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* msgFrame)
 
             ULONG head = myFIFO->kf_MIOFH;          //G1 D: once, the 68k's own pointer (17.13b: powerpc.s:2897-2903)
 
+            keepOrder();
             *((ULONG*)head) = (ULONG)msgFrame;
+            keepOrder();                            //the frame, its slot, the pointer that announces it
             myFIFO->kf_MIOFH = (head + 4) & 0xffff3fff;
             break;
         }
@@ -2643,6 +2646,7 @@ struct MsgFrame* GetMsgFrame(struct PrivatePPCBase* PowerPCBase)
                 else
                 {
                     msgFrame = *((ULONG*)tail);
+                    keepOrder();
                     myFIFO->kf_MIOPT = (tail + 4) & 0xffff3fff;
                 }
                 break;

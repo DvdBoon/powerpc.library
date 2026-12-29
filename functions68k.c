@@ -19,7 +19,7 @@
 // SOFTWARE.
 
 #include <proto/exec.h>
-#include <proto/powerpc.h>
+#include <clib/powerpc_protos.h>
 #include <proto/prometheus.h>
 #include <exec/execbase.h>
 #include <dos/dos.h>
@@ -36,7 +36,13 @@
 
 #include "constants.h"
 #include "libstructs.h"
-#include "internals68k.h"
+#include "Internals68k.h"
+
+/* the library's own two functions, through its base as a program calls them */
+#define AllocVec32(size, attributes) \
+    LP2(0x36, APTR, AllocVec32, ULONG, size, d0, ULONG, attributes, d1, , PowerPCBase)
+#define FreeVec32(memblock) \
+    LP1NR(0x3c, FreeVec32, APTR, memblock, a1, , PowerPCBase)
 
 extern APTR OldRemTask;
 extern struct ExecBase* mySysBase;
@@ -47,7 +53,7 @@ extern struct ExecBase* mySysBase;
 *
 *********************************************************************************************/
 
-LIBFUNC68K struct Library* myOpen(__reg("a6") struct PPCBase* PowerPCBase)
+LIBFUNC68K struct Library* myOpen(struct PPCBase* PowerPCBase __asm("a6"))
 {
     struct Task* myTask;
 
@@ -63,7 +69,7 @@ LIBFUNC68K struct Library* myOpen(__reg("a6") struct PPCBase* PowerPCBase)
     return ((struct Library*)PowerPCBase);
 }
 
-LIBFUNC68K struct Library* warpOpen(__reg("a6") struct Library* WarpBase)
+LIBFUNC68K struct Library* warpOpen(struct Library* WarpBase __asm("a6"))
 {
     if (WarpBase)
     {
@@ -80,7 +86,7 @@ LIBFUNC68K struct Library* warpOpen(__reg("a6") struct Library* WarpBase)
 *
 *********************************************************************************************/
 
-LIBFUNC68K BPTR myClose(__reg("a6") struct PPCBase* PowerPCBase)
+LIBFUNC68K BPTR myClose(struct PPCBase* PowerPCBase __asm("a6"))
 {
     BPTR mySeglist = 0;
 
@@ -97,7 +103,7 @@ LIBFUNC68K BPTR myClose(__reg("a6") struct PPCBase* PowerPCBase)
     return 0;
 }
 
-LIBFUNC68K BPTR warpClose(__reg("a6") struct Library* WarpBase)
+LIBFUNC68K BPTR warpClose(struct Library* WarpBase __asm("a6"))
 {
     BPTR mySeglist = 0;
 
@@ -120,7 +126,7 @@ LIBFUNC68K BPTR warpClose(__reg("a6") struct Library* WarpBase)
 *
 *********************************************************************************************/
 
-LIBFUNC68K BPTR myExpunge(__reg("a6") struct PPCBase* PowerPCBase)
+LIBFUNC68K BPTR myExpunge(struct PPCBase* PowerPCBase __asm("a6"))
 {
     return NULL;
 #if 0
@@ -160,7 +166,7 @@ LIBFUNC68K ULONG myReserved(void)
 *
 ********************************************************************************************/
 
-LIBFUNC68K LONG myCRunPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg("a0") struct PPCArgs* PPStruct)
+LIBFUNC68K LONG myCRunPPC(struct PrivatePPCBase* PowerPCBase __asm("a6"), struct PPCArgs* PPStruct __asm("a0"))
 {
     ULONG  stackMem, stackSize = 0, taskName;   //M3: stackSize and newPPCTask are set by a first call only; the kernel reads them only for a new task
     APTR   stackPP;
@@ -446,7 +452,7 @@ static LONG callCrashed(struct ExecBase* SysBase, struct MirrorTask* myMirror)
     return (PPERR_MISCERR);
 }
 
-LIBFUNC68K LONG myWaitForPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg("a0") struct PPCArgs* PPStruct)
+LIBFUNC68K LONG myWaitForPPC(struct PrivatePPCBase* PowerPCBase __asm("a6"), struct PPCArgs* PPStruct __asm("a0"))
 {
     struct MsgFrame* myFrame;
     struct ExecBase* SysBase            = PowerPCBase->pp_PowerPCBase.PPC_SysLib;
@@ -721,7 +727,7 @@ LIBFUNC68K LONG myWaitForPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __r
                 {
                     FreeMsgFrame(PowerPCBase, myFrame);
                     commonRemTask(NULL, 1, SysBase);
-                    void (*RemTask_ptr)(__reg("a1") struct Task*, __reg("a6") struct ExecBase*) = OldRemTask;
+                    void (*RemTask_ptr)(struct Task* __asm("a1"), struct ExecBase* __asm("a6")) = OldRemTask;
                     RemTask_ptr(NULL, SysBase);
                     break;
                 }
@@ -743,7 +749,7 @@ LIBFUNC68K LONG myWaitForPPC(__reg("a6") struct PrivatePPCBase* PowerPCBase, __r
 *
 *********************************************************************************************/
 
-LIBFUNC68K ULONG myGetCPU(__reg("a6") struct PrivatePPCBase* PowerPCBase)
+LIBFUNC68K ULONG myGetCPU(struct PrivatePPCBase* PowerPCBase __asm("a6"))
 {
     UWORD cpuType = PowerPCBase->pp_CPUInfo >> 16;
 
@@ -807,7 +813,7 @@ LIBFUNC68K ULONG myGetCPU(__reg("a6") struct PrivatePPCBase* PowerPCBase)
 *
 ********************************************************************************************/
 
-LIBFUNC68K ULONG myGetPPCState(__reg("a6") struct PrivatePPCBase* PowerPCBase)
+LIBFUNC68K ULONG myGetPPCState(struct PrivatePPCBase* PowerPCBase __asm("a6"))
 {
     struct PPCArgs pa;
     LONG status;
@@ -836,7 +842,7 @@ LIBFUNC68K ULONG myGetPPCState(__reg("a6") struct PrivatePPCBase* PowerPCBase)
 *********************************************************************************************/
 
 
-LIBFUNC68K struct TaskPPC* myCreatePPCTask(__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg("a0") struct TagItem* TagItems)
+LIBFUNC68K struct TaskPPC* myCreatePPCTask(struct PrivatePPCBase* PowerPCBase __asm("a6"), struct TagItem* TagItems __asm("a0"))
 {
     struct PPCArgs pa;
 
@@ -859,7 +865,7 @@ LIBFUNC68K struct TaskPPC* myCreatePPCTask(__reg("a6") struct PrivatePPCBase* Po
 *
 ********************************************************************************************/
 
-LIBFUNC68K APTR myAllocVec32(__reg("a6") struct PPCBase* PowerPCBase, __reg("d0") ULONG memsize, __reg("d1") ULONG attributes)
+LIBFUNC68K APTR myAllocVec32(struct PPCBase* PowerPCBase __asm("a6"), ULONG memsize __asm("d0"), ULONG attributes __asm("d1"))
 {
 
     ULONG oldmemblock, memblock;
@@ -898,7 +904,7 @@ LIBFUNC68K APTR myAllocVec32(__reg("a6") struct PPCBase* PowerPCBase, __reg("d0"
 *
 ********************************************************************************************/
 
-LIBFUNC68K void myFreeVec32(__reg("a6") struct PPCBase* PowerPCBase, __reg("a1") APTR memblock)
+LIBFUNC68K void myFreeVec32(struct PPCBase* PowerPCBase __asm("a6"), APTR memblock __asm("a1"))
 {
     ULONG oldmemblock;
     struct ExecBase *SysBase = PowerPCBase->PPC_SysLib;
@@ -917,8 +923,8 @@ LIBFUNC68K void myFreeVec32(__reg("a6") struct PPCBase* PowerPCBase, __reg("a1")
 *
 ********************************************************************************************/
 
-LIBFUNC68K struct Message* myAllocXMsg(__reg("a6") struct PPCBase* PowerPCBase,
-                            __reg("d0") ULONG bodysize, __reg("a0") struct MsgPort* replyport)
+LIBFUNC68K struct Message* myAllocXMsg(struct PPCBase* PowerPCBase __asm("a6"),
+                            ULONG bodysize __asm("d0"), struct MsgPort* replyport __asm("a0"))
 {
     struct Message* myXMsg;
 
@@ -955,7 +961,7 @@ LIBFUNC68K struct Message* myAllocXMsg(__reg("a6") struct PPCBase* PowerPCBase,
 *
 ********************************************************************************************/
 
-LIBFUNC68K void myFreeXMsg(__reg("a6") struct PPCBase* PowerPCBase, __reg("a0") struct Message* myXMsg)
+LIBFUNC68K void myFreeXMsg(struct PPCBase* PowerPCBase __asm("a6"), struct Message* myXMsg __asm("a0"))
 {
     /*
      * F6: A PPC XMsg GOES TO THE PPC. AllocXMsgPPC's block is pooled PPC
@@ -995,8 +1001,8 @@ LIBFUNC68K void myFreeXMsg(__reg("a6") struct PPCBase* PowerPCBase, __reg("a0") 
 *
 ********************************************************************************************/
 
-LIBFUNC68K void mySetCache68K(__reg("a6") struct PPCBase* PowerPCBase, __reg("d0") ULONG cacheflags,
-                   __reg("a0") APTR start, __reg("d1") ULONG length)
+LIBFUNC68K void mySetCache68K(struct PPCBase* PowerPCBase __asm("a6"), ULONG cacheflags __asm("d0"),
+                   APTR start __asm("a0"), ULONG length __asm("d1"))
 {
     struct ExecBase* SysBase = PowerPCBase->PPC_SysLib;
 
@@ -1060,7 +1066,7 @@ LIBFUNC68K void mySetCache68K(__reg("a6") struct PPCBase* PowerPCBase, __reg("d0
 *
 ********************************************************************************************/
 
-LIBFUNC68K void myPowerDebugMode(__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg("d0") ULONG debuglevel)
+LIBFUNC68K void myPowerDebugMode(struct PrivatePPCBase* PowerPCBase __asm("a6"), ULONG debuglevel __asm("d0"))
 {
     struct PPCArgs pa;
 
@@ -1090,19 +1096,17 @@ LIBFUNC68K void myPowerDebugMode(__reg("a6") struct PrivatePPCBase* PowerPCBase,
 *
 ********************************************************************************************/
 
-APTR __RawPutChar(__reg("a6") void *, __reg("d0") UBYTE MyChar)="\tjsr\t-516(a6)";
+#define RawPutChar(MyChar) RawPutCharExec(SysBase, (MyChar))
 
-#define RawPutChar(MyChar) __RawPutChar(SysBase, (MyChar))
-
-void PutChProc(__reg("d0") UBYTE mychar, __reg("a3") APTR PutChData)
+void PutChProc(UBYTE mychar __asm("d0"), APTR PutChData __asm("a3"))
 {
     struct ExecBase* SysBase = (struct ExecBase*)PutChData;
     RawPutChar(mychar);
     return;
 }
 
-LIBFUNC68K void mySPrintF68K(__reg("a6") struct PPCBase* PowerPCBase, __reg("a0") STRPTR Formatstring,
-                  __reg("a1") APTR values)
+LIBFUNC68K void mySPrintF68K(struct PPCBase* PowerPCBase __asm("a6"), STRPTR Formatstring __asm("a0"),
+                  APTR values __asm("a1"))
 {
     struct ExecBase *SysBase = PowerPCBase->PPC_SysLib;
 
@@ -1117,8 +1121,8 @@ LIBFUNC68K void mySPrintF68K(__reg("a6") struct PPCBase* PowerPCBase, __reg("a0"
 *
 ********************************************************************************************/
 
-LIBFUNC68K void myPutXMsg(__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg("a0") struct MsgPort* MsgPortPPC,
-               __reg("a1") struct Message* message)
+LIBFUNC68K void myPutXMsg(struct PrivatePPCBase* PowerPCBase __asm("a6"), struct MsgPort* MsgPortPPC __asm("a0"),
+               struct Message* message __asm("a1"))
 {
     message->mn_Node.ln_Type = NT_XMSG68K;
     struct MsgFrame* myFrame = CreateMsgFrame(PowerPCBase);
@@ -1140,7 +1144,7 @@ LIBFUNC68K void myPutXMsg(__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg(
 *
 ********************************************************************************************/
 
-LIBFUNC68K void myCausePPCInterrupt(__reg("a6") struct PrivatePPCBase* PowerPCBase)
+LIBFUNC68K void myCausePPCInterrupt(struct PrivatePPCBase* PowerPCBase __asm("a6"))
 {
     switch (PowerPCBase->pp_DeviceID)
     {

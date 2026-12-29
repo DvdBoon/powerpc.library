@@ -24,6 +24,7 @@
 #include "constants.h"
 #include "libstructs.h"
 #include "Internalsppc.h"
+#define PRIRULE PPCKERNEL
 #include "prirule.h"
 #pragma pack(pop)
 
@@ -77,7 +78,7 @@
  * skipped, exactly as at :5270-5272 and for the same reason excTimedDue skips
  * it: that deadline has been served and the handler is waiting for a new one.
  */
-static ULONG decShorten(struct PrivatePPCBase* PowerPCBase, ULONG decValue)
+PPCKERNEL static ULONG decShorten(struct PrivatePPCBase* PowerPCBase, ULONG decValue)
 {
     struct MinNode* node = PowerPCBase->pp_ExcDecrementer.mlh_Head;
     struct MinNode* next;
@@ -151,7 +152,7 @@ static ULONG decShorten(struct PrivatePPCBase* PowerPCBase, ULONG decValue)
  * A flood that SWITCHES a task at every interrupt still writes the incoming
  * slice each time, at most one quantum. Test: tests/decstarve.
  */
-static void decAfterExternal(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* taskAtEntry)
+PPCKERNEL static void decAfterExternal(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* taskAtEntry)
 {
     ULONG want = decShorten(PowerPCBase, PowerPCBase->pp_Quantum);
 
@@ -180,10 +181,10 @@ static void decAfterExternal(struct PrivatePPCBase* PowerPCBase, struct TaskPPC*
  * libstructs.h at struct iframe. A wrong number here is a compile error.
  */
 typedef char iframe_contract_holds[
-    (__offsetof(struct iframe, if_BATs)     ==  964 &&
-     __offsetof(struct iframe, if_Segments) == 1028 &&
-     __offsetof(struct iframe, if_ExcNum)   == 1092 &&
-     __offsetof(struct iframe, if_SDR1)     == 1096 &&
+    (__builtin_offsetof(struct iframe, if_BATs)     ==  964 &&
+     __builtin_offsetof(struct iframe, if_Segments) == 1028 &&
+     __builtin_offsetof(struct iframe, if_ExcNum)   == 1092 &&
+     __builtin_offsetof(struct iframe, if_SDR1)     == 1096 &&
      sizeof(struct iframe)                == 1100) ? 1 : -1];
 
 #ifdef EXC_TIMING
@@ -197,7 +198,7 @@ typedef char iframe_contract_holds[
  * T0..T2 and number are kept and its handler stamps cleared.
  */
 #define TIME_STAMP(n)   (*((volatile ULONG*)(MMU_ZERO_TIME_T0 + 4 * (n))) = getTBL())
-static void excTimingAccount(ULONG excNum)
+PPCKERNEL static void excTimingAccount(ULONG excNum)
 {
     volatile ULONG* t = (volatile ULONG*)MMU_ZERO_TIME_T0;
     volatile ULONG* p = (volatile ULONG*)MMU_ZERO_TIME_PREV;
@@ -230,7 +231,7 @@ static void excTimingAccount(ULONG excNum)
 #define TIME_STAMP(n)
 #endif
 
-PPCKERNEL void Exception_Entry(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct iframe* iframe)
+PPCKERNEL void Exception_Entry(struct PrivatePPCBase* PowerPCBase, struct iframe* iframe)
 {
     PowerPCBase->pp_ExceptionMode = -1;
 
@@ -957,7 +958,7 @@ PPCKERNEL void Exception_Entry(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
 *
 *********************************************************************************************/
 
-PPCFUNCTION void TaskCheck(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCKERNEL void TaskCheck(struct PrivatePPCBase* PowerPCBase)
 {
     ULONG mask;
     struct TaskPPC* currTask = PowerPCBase->pp_ThisPPCProc;
@@ -986,10 +987,7 @@ PPCFUNCTION void TaskCheck(__reg("r3") struct PrivatePPCBase* PowerPCBase)
             currTask->tp_Task.tc_SigRecvd &= ~mask;
             currTask->tp_Task.tc_SigExcept &= ~mask;
 
-            ULONG (*ExcHandler)(__reg("r2") ULONG, __reg("r3") ULONG) = currTask->tp_Task.tc_ExceptCode;
-            ULONG tempR2 = getR2();
-            ULONG signal = ExcHandler((ULONG)currTask->tp_Task.tc_ExceptData, mask);
-            storeR2(tempR2);
+            ULONG signal = CallExternal((APTR)currTask->tp_Task.tc_ExceptCode, (ULONG)currTask->tp_Task.tc_ExceptData, mask, 0, 0, 0);
 
             currTask->tp_Task.tc_SigExcept |= signal;
         }
@@ -1159,7 +1157,7 @@ PPCFUNCTION void TaskCheck(__reg("r3") struct PrivatePPCBase* PowerPCBase)
 *
 *********************************************************************************************/
 
-PPCKERNEL void HandleDeferred(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCKERNEL void HandleDeferred(struct PrivatePPCBase* PowerPCBase)
 {
     if (PowerPCBase->pp_FlagPortInUse)
     {
@@ -1245,7 +1243,7 @@ PPCKERNEL void HandleDeferred(__reg("r3") struct PrivatePPCBase* PowerPCBase)
 *
 *********************************************************************************************/
 
-PPCKERNEL void HandleMsgs(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCKERNEL void HandleMsgs(struct PrivatePPCBase* PowerPCBase)
 {
     struct MsgFrame* currMsg = (struct MsgFrame*)PowerPCBase->pp_MsgQueue.mlh_Head;
     struct MsgFrame* nxtMsg;
@@ -1465,9 +1463,8 @@ PPCKERNEL void HandleMsgs(__reg("r3") struct PrivatePPCBase* PowerPCBase)
  *               TASK's saved r2, so the hook runs with the TOC of the task
  *               being launched. Taken from that task's own context memory.
  *
- * The __reg("r2") parameter plus getR2/storeR2 is the same pattern
- * CommonExcHandler uses for an EXCF_LARGECONTEXT handler below: declaring the
- * TOC as the first argument is what puts it in r2 across the call. Neither
+ * CallExternal (Internalsppc.h) puts the TOC in r2 across the call, as
+ * CommonExcHandler does for an EXCF_LARGECONTEXT handler below. Neither
  * hook takes arguments of its own -- the original sets up none, it just
  * "blrl".
  *
@@ -1488,14 +1485,9 @@ PPCKERNEL void HandleMsgs(__reg("r3") struct PrivatePPCBase* PowerPCBase)
  * exactly once -- and crucially does NOT fire on the paths where SwitchPPC
  * decides not to switch at all.
  */
-static void callTaskHook(APTR code, ULONG toc)
+PPCKERNEL static void callTaskHook(APTR code, ULONG toc)
 {
-    void (*hook)(__reg("r2") ULONG) = (void (*)(__reg("r2") ULONG))code;
-    ULONG tempR2 = getR2();
-
-    hook(toc);
-
-    storeR2(tempR2);
+    CallExternal(code, toc, 0, 0, 0, 0);
 }
 
 /*
@@ -1510,7 +1502,7 @@ static void callTaskHook(APTR code, ULONG toc)
  * writes both: tp_Timestamp at :4606, :4630, :4854, :4972 and :5417/:5425, and
  * tp_Timestamp2 at :4518, :4933 and :5434/:5439.
  */
-static void priMarkRunning(struct TaskPPC* task)
+PPCKERNEL static void priMarkRunning(struct TaskPPC* task)
 {
     task->tp_Timestamp = getTBL();
 }
@@ -1528,7 +1520,7 @@ static void priMarkRunning(struct TaskPPC* task)
  * a task that yields early keeps its remaining slice, which is what the launch
  * path's "quantum - elapsed" then programs the decrementer with.
  */
-static void priLeaveRun(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* task)
+PPCKERNEL static void priLeaveRun(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* task)
 {
     ULONG delta = getTBL() - task->tp_Timestamp;
 
@@ -1563,7 +1555,7 @@ static void priLeaveRun(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* task
  *      .savecontext"). Equal priorities do not preempt; the running task
  *      keeps the CPU until its quantum expires.
  */
-static LONG priShouldSwitch(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* curr)
+PPCKERNEL static LONG priShouldSwitch(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* curr)
 {
     struct TaskPPC* head = (struct TaskPPC*)PowerPCBase->pp_ReadyTasks.mlh_Head;
     LONG  ready = !priListEmpty(&PowerPCBase->pp_ReadyTasks);
@@ -1597,7 +1589,7 @@ static LONG priShouldSwitch(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* 
     return (priEffective(head) > priEffective(curr));
 }
 
-PPCKERNEL void SwitchPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct iframe* iframe)
+PPCKERNEL void SwitchPPC(struct PrivatePPCBase* PowerPCBase, struct iframe* iframe)
 {
     struct TaskPPC* outTask = PowerPCBase->pp_ThisPPCProc;
     struct TaskPPC* currTask = PowerPCBase->pp_ThisPPCProc;
@@ -1845,7 +1837,7 @@ PPCKERNEL void SwitchPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("
 *
 *********************************************************************************************/
 
-PPCKERNEL void DispatchPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgFrame* myFrame)
+PPCKERNEL void DispatchPPC(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* myFrame)
 {
     struct NewTask* newTask = (struct NewTask*)myFrame->mf_Arg[0];
 
@@ -1987,7 +1979,7 @@ PPCKERNEL void DispatchPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg
  * differs, and changing it would be a behaviour change this library has no
  * evidence for. See FIXES.md item 8.
  */
-static BOOL excTimedDue(struct ExcData* excData, struct iframe* iframe)
+PPCKERNEL static BOOL excTimedDue(struct ExcData* excData, struct iframe* iframe)
 {
     ULONG* deadline = (ULONG*)excData->ed_TimeBasePtr;
 
@@ -2018,7 +2010,7 @@ static BOOL excTimedDue(struct ExcData* excData, struct iframe* iframe)
 *
 *********************************************************************************************/
 
-PPCKERNEL ULONG CommonExcHandler(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct iframe* iframe, __reg("r5") struct List* excList)
+PPCKERNEL ULONG CommonExcHandler(struct PrivatePPCBase* PowerPCBase, struct iframe* iframe, struct List* excList)
 {
     struct ExcData* nxtNode;
     struct ExcData* currNode = (struct ExcData*)excList->lh_Head;
@@ -2045,12 +2037,9 @@ PPCKERNEL ULONG CommonExcHandler(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 
                 if (currNode->ed_Flags & EXCF_LARGECONTEXT)
                 {
-                    ULONG (*ExcHandler)(__reg("r2") ULONG, __reg("r3") struct EXCContext*) = currNode->ed_Code;
-                    ULONG tempR2 = getR2();
                     TIME_STAMP(3);
-                    status = ExcHandler(currNode->ed_Data, &iframe->if_Context);
+                    status = CallExternal((APTR)currNode->ed_Code, currNode->ed_Data, (ULONG)&iframe->if_Context, 0, 0, 0);
                     TIME_STAMP(4);
-                    storeR2(tempR2);
                 }
                 else if (currNode->ed_Flags & EXCF_SMALLCONTEXT)
                 {
@@ -2080,7 +2069,7 @@ PPCKERNEL ULONG CommonExcHandler(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCKERNEL VOID CPUStats(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCKERNEL VOID CPUStats(struct PrivatePPCBase* PowerPCBase)
 {
     ULONG currentTBL = getTBL();
     ULONG prevTBL = PowerPCBase->pp_CurrentTBL;
@@ -2523,7 +2512,7 @@ PPCKERNEL VOID CPUStats(__reg("r3") struct PrivatePPCBase* PowerPCBase)
 *
 *********************************************************************************************/
 
-PPCKERNEL VOID writememLongPPC(__reg("r3") ULONG Base, __reg("r4") ULONG offset, __reg("r5") ULONG value)
+PPCKERNEL VOID writememLongPPC(ULONG Base, ULONG offset, ULONG value)
 {
 	*((ULONG*)(Base + offset)) = value;
 	return;
@@ -2535,7 +2524,7 @@ PPCKERNEL VOID writememLongPPC(__reg("r3") ULONG Base, __reg("r4") ULONG offset,
 *
 *********************************************************************************************/
 
-PPCKERNEL ULONG readmemLongPPC(__reg("r3") ULONG Base, __reg("r4") ULONG offset)
+PPCKERNEL ULONG readmemLongPPC(ULONG Base, ULONG offset)
 {
     ULONG res;
     res = *((ULONG*)(Base + offset));
@@ -2548,7 +2537,7 @@ PPCKERNEL ULONG readmemLongPPC(__reg("r3") ULONG Base, __reg("r4") ULONG offset)
 *
 *********************************************************************************************/
 
-PPCKERNEL struct MsgFrame* KCreateMsgFramePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCKERNEL struct MsgFrame* KCreateMsgFramePPC(struct PrivatePPCBase* PowerPCBase)
 {
     /*
      * A FRAME ONLY WHEN THE OUTBOUND FREE LIST HAS ONE (Q4, REVIEW-LIB.md).
@@ -2592,6 +2581,7 @@ PPCKERNEL struct MsgFrame* KCreateMsgFramePPC(__reg("r3") struct PrivatePPCBase*
 			}
 			sync();
 			msgFrame = *((ULONG*)msgOffset);
+			keepOrder();
 			myFIFO->kf_MIOFT = (myFIFO->kf_MIOFT + 4) & 0xffff3fff;
 			break;
 		}
@@ -2623,7 +2613,7 @@ PPCKERNEL struct MsgFrame* KCreateMsgFramePPC(__reg("r3") struct PrivatePPCBase*
 *
 *********************************************************************************************/
 
-PPCKERNEL struct MsgFrame* KGetMsgFramePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCKERNEL struct MsgFrame* KGetMsgFramePPC(struct PrivatePPCBase* PowerPCBase)
 {
     ULONG msgFrame = 0;
 
@@ -2648,6 +2638,7 @@ PPCKERNEL struct MsgFrame* KGetMsgFramePPC(__reg("r3") struct PrivatePPCBase* Po
 			if (myFIFO->kf_MIIPH != myFIFO->kf_MIIPT)
             {
                 msgFrame = *((ULONG*)(myFIFO->kf_MIIPT));
+                keepOrder();
 			    myFIFO->kf_MIIPT = (myFIFO->kf_MIIPT + 4) & 0xffff3fff;
             }
 			break;
@@ -2679,7 +2670,7 @@ PPCKERNEL struct MsgFrame* KGetMsgFramePPC(__reg("r3") struct PrivatePPCBase* Po
 *
 *********************************************************************************************/
 
-PPCKERNEL VOID KSendMsgFramePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgFrame* msgFrame)
+PPCKERNEL VOID KSendMsgFramePPC(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* msgFrame)
 {
 	switch (PowerPCBase->pp_DeviceID)
 	{
@@ -2696,6 +2687,7 @@ PPCKERNEL VOID KSendMsgFramePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, 
 		{
             struct killFIFO* myFIFO = (struct killFIFO*)((ULONG)(PowerPCBase->pp_PPCMemBase + FIFO_END));
 			*((ULONG*)(myFIFO->kf_MIOPH)) = (ULONG)msgFrame;
+			keepOrder();                                //the frame before the pointer that announces it
 			myFIFO->kf_MIOPH = (myFIFO->kf_MIOPH + 4) & 0xffff3fff;
             if (PowerPCBase->pp_DeviceID == DEVICE_MPC8343E)
             {
@@ -2730,7 +2722,7 @@ PPCKERNEL VOID KSendMsgFramePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, 
 *
 *********************************************************************************************/
 
-PPCKERNEL VOID KFreeMsgFramePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgFrame* msgFrame)
+PPCKERNEL VOID KFreeMsgFramePPC(struct PrivatePPCBase* PowerPCBase, struct MsgFrame* msgFrame)
 {
     //msgFrame->mf_Identifier = ID_FREE;
 
@@ -2749,6 +2741,7 @@ PPCKERNEL VOID KFreeMsgFramePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, 
 		{
 			struct killFIFO* myFIFO = (struct killFIFO*)((ULONG)(PowerPCBase->pp_PPCMemBase + FIFO_END));
 			*((ULONG*)(myFIFO->kf_MIIFH)) = (ULONG)msgFrame;
+			keepOrder();
 			myFIFO->kf_MIIFH = (myFIFO->kf_MIIFH + 4) & 0xffff3fff;
 			break;
 		}
@@ -2776,7 +2769,7 @@ PPCKERNEL VOID KFreeMsgFramePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, 
 *
 *********************************************************************************************/
 
-PPCKERNEL ULONG KSystemCall(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SysCall* sc)
+PPCKERNEL ULONG KSystemCall(struct PrivatePPCBase* PowerPCBase, struct SysCall* sc)
 {
     /*
      * THE SIX SYSTEM CALLS, in one place. A task reaches them by "sc", through
@@ -2848,7 +2841,7 @@ PPCKERNEL ULONG KSystemCall(__reg("r3") struct PrivatePPCBase* PowerPCBase, __re
 *
 *********************************************************************************************/
 
-PPCKERNEL VOID FlushDCache(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG withL2)
+PPCKERNEL VOID FlushDCache(struct PrivatePPCBase* PowerPCBase, ULONG withL2)
 {
     /*
      * C3 (REVIEW-LIB.md), 7 Nov 2026. THE WHOLE-CACHE FLUSH BY DISPLACEMENT.
@@ -2947,7 +2940,7 @@ PPCKERNEL VOID FlushDCache(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg
 *
 *********************************************************************************************/
 
-PPCKERNEL ULONG KCachedLine(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG line)
+PPCKERNEL ULONG KCachedLine(struct PrivatePPCBase* PowerPCBase, ULONG line)
 {
     /*
      * A LINE THE PPC'S DATA CACHE CAN HOLD (C2, REVIEW-LIB.md). SetCache's
@@ -2990,7 +2983,7 @@ PPCKERNEL ULONG KCachedLine(__reg("r3") struct PrivatePPCBase* PowerPCBase, __re
 *
 *********************************************************************************************/
 
-PPCKERNEL ULONG KICachedLine(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG line)
+PPCKERNEL ULONG KICachedLine(struct PrivatePPCBase* PowerPCBase, ULONG line)
 {
     /*
      * A LINE THE PPC'S INSTRUCTION CACHE CAN HOLD: KCachedLine's, and BAT3
@@ -3054,7 +3047,7 @@ PPCKERNEL VOID L2InvWait(VOID)
 *
 *********************************************************************************************/
 
-PPCKERNEL VOID KSetCache(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG flags, __reg("r5") APTR start, __reg("r6") ULONG length)
+PPCKERNEL VOID KSetCache(struct PrivatePPCBase* PowerPCBase, ULONG flags, APTR start, ULONG length)
 {
     ULONG value;
 
@@ -3470,7 +3463,7 @@ PPCKERNEL VOID KSetCache(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("
 *
 *********************************************************************************************/
 
-PPCKERNEL void CommonExcError(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct iframe* iframe)
+PPCKERNEL void CommonExcError(struct PrivatePPCBase* PowerPCBase, struct iframe* iframe)
 {
     if ((iframe->if_Context.ec_ExcID == EXCF_INTERRUPT) || (iframe->if_Context.ec_ExcID == EXCF_DECREMENTER)
      || (iframe->if_Context.ec_ExcID == EXCF_TRACE)     || (iframe->if_Context.ec_ExcID == EXCF_PERFMON))

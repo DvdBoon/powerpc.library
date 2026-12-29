@@ -24,7 +24,7 @@
 #include <powerpc/semaphoresPPC.h>
 #include "libstructs.h"
 #include "constants.h"
-#include "internalsppc.h"
+#include "Internalsppc.h"
 #pragma pack(pop)
 
 /********************************************************************************************
@@ -33,7 +33,7 @@
 *
 *********************************************************************************************/
 
-PPCSETUP BOOL setupTBL(__reg("r3") ULONG startEffAddr, __reg("r4") ULONG endEffAddr, __reg("r5") ULONG physAddr, __reg("r6") ULONG WIMG, __reg("r7") ULONG ppKey)
+PPCSETUP BOOL setupTBL(ULONG startEffAddr, ULONG endEffAddr, ULONG physAddr, ULONG WIMG, ULONG ppKey)
 {
     ULONG currSR, uPTE, lPTE, hash, mySDR, PTEG, tempPTEG, flag, checkPTEG;
 
@@ -171,7 +171,7 @@ PPCSETUP void setupPT(void)
 *
 *********************************************************************************************/
 
-PPCSETUP void mmuSetup(__reg("r3") struct InitData* initData)
+PPCSETUP void mmuSetup(struct InitData* initData)
 {
     ULONG leadZeros, ibatl, ibatu, dbatl, dbatu, batSize;
     ULONG startEffAddr, endEffAddr, physAddr, WIMG, ppKey;
@@ -517,7 +517,7 @@ PPCSETUP void installExceptions(void)
 *
 *********************************************************************************************/
 
-PPCSETUP void setupFIFOs(__reg("r3") struct InitData* initData)
+PPCSETUP void setupFIFOs(struct InitData* initData)
 {
     ULONG memIF, memIP, memOF, memOP;
     ULONG memBase  = initData->id_MemBase;
@@ -625,7 +625,7 @@ PPCSETUP void setupFIFOs(__reg("r3") struct InitData* initData)
 *
 *********************************************************************************************/
 
-void setupOpenPIC(__reg("r3") struct InitData* initData)
+PPCSETUP void setupOpenPIC(struct InitData* initData)
 {
     ULONG volatile value = readmemLongPPC(initData->id_MPICBase, XMPI_GLBC);
 
@@ -677,7 +677,7 @@ void setupOpenPIC(__reg("r3") struct InitData* initData)
 *
 *********************************************************************************************/
 
-void setupEPIC(void)
+PPCSETUP void setupEPIC(void)
 {
     writememLongPPC(PPC_EUMB_BASE, EPIC_GCR, EPIC_GCR_RESET);
     while ((readmemLongPPC(PPC_EUMB_BASE, EPIC_GCR) & EPIC_GCR_RSTATUS));
@@ -713,7 +713,7 @@ void setupEPIC(void)
 *
 *********************************************************************************************/
 
-PPCSETUP void initSema(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SignalSemaphorePPC* SemaphorePPC)
+PPCSETUP void initSema(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC)
 {
     NewListPPC((struct List*)&SemaphorePPC->ssppc_SS.ss_WaitQueue);
     struct LibSema* libSema = (struct LibSema*)SemaphorePPC;
@@ -731,7 +731,7 @@ PPCSETUP void initSema(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4
 *
 *********************************************************************************************/
 
-PPCSETUP void setupCaches(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct InitData* initData)
+PPCSETUP void setupCaches(struct PrivatePPCBase* PowerPCBase, struct InitData* initData)
 {
     ULONG value0 = getHID0();
     ULONG value1 = getHID1();
@@ -1050,7 +1050,7 @@ PPCSETUP void setupCaches(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg(
 #define DBGMARK(n) do { } while (0)
 #endif
 
-PPCSETUP void setupPPC(__reg("r3") struct InitData* initData)
+PPCSETUP void setupPPC(struct InitData* initData)
 {
     ULONG mem = 0;
     ULONG copySrc = 0;
@@ -1147,23 +1147,13 @@ PPCSETUP void setupPPC(__reg("r3") struct InitData* initData)
          * the FPM/EDO timings above) does not start with the library without it
          * (the user, 14 Nov 2026). The Tsi107 manual: FPM or EDO DRAM is
          * available after eight refreshes once MEMGO is set (section 6.3.4,
-         * PDF p. 275). The same loop form as the settle below, which vbcc keeps.
+         * PDF p. 275).
          */
-        ULONG wait200 = 0x10000;
-
-        while (wait200)
-        {
-            wait200--;
-        }
+        delayLoop(0x10000);
 
         writePCI(MPC107_MCCR1, ms.ms_mccr1);
 
-        ULONG settle = 0x2ffff;
-
-        while (settle)
-        {
-            settle--;
-        }
+        delayLoop(0x2ffff);
 
         initData->id_MemSize = ms.ms_memsize;
     }

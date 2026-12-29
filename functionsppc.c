@@ -37,7 +37,7 @@
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG myRun68K(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct PPCArgs* PPStruct)
+PPCFUNCTION LONG myRun68K(struct PrivatePPCBase* PowerPCBase, struct PPCArgs* PPStruct)
 {
     if (PPStruct->PP_Offset)
 	{
@@ -162,7 +162,7 @@ PPCFUNCTION LONG myRun68K(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg(
 *********************************************************************************************/
 
 
-PPCFUNCTION LONG myWaitFor68K(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct PPCArgs* PPStruct)
+PPCFUNCTION LONG myWaitFor68K(struct PrivatePPCBase* PowerPCBase, struct PPCArgs* PPStruct)
 {
     struct DebugArgs args;
     args.db_Function = 1 | (1<<8) | (1<<16) | (1<<17);
@@ -291,7 +291,7 @@ PPCFUNCTION LONG myWaitFor68K(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG myWaitFor68KLVO(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct PPCArgs* PPStruct)
+PPCFUNCTION LONG myWaitFor68KLVO(struct PrivatePPCBase* PowerPCBase, struct PPCArgs* PPStruct)
 {
     struct TaskPPC* myTask = PowerPCBase->pp_ThisPPCProc;
 
@@ -310,7 +310,7 @@ PPCFUNCTION LONG myWaitFor68KLVO(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID mySPrintF(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") STRPTR Formatstring, __reg("r5") APTR Values)
+PPCFUNCTION VOID mySPrintF(struct PrivatePPCBase* PowerPCBase, STRPTR Formatstring, APTR Values)
 {
     myRun68KLowLevel(PowerPCBase, (ULONG)PowerPCBase, (LONG)_LVOSprintF68K,
                         (ULONG)Formatstring, (ULONG)Values, 0, 0);
@@ -323,7 +323,7 @@ PPCFUNCTION VOID mySPrintF(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg
 *
 *********************************************************************************************/
 
-PPCFUNCTION APTR myAllocVecPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG size, __reg("r5") ULONG flags, __reg("r6") ULONG align)
+PPCFUNCTION APTR myAllocVecPPC(struct PrivatePPCBase* PowerPCBase, ULONG size, ULONG flags, ULONG align)
 {
     struct DebugArgs args;
     args.db_Function = 2 | (3<<8) | (1<<16) | (2<<17);
@@ -387,7 +387,7 @@ PPCFUNCTION APTR myAllocVecPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG myFreeVecPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") APTR memblock)
+PPCFUNCTION LONG myFreeVecPPC(struct PrivatePPCBase* PowerPCBase, APTR memblock)
 {
     struct DebugArgs args;
     args.db_Function = 3 | (1<<8) | (1<<16) | (2<<17);
@@ -431,7 +431,7 @@ PPCFUNCTION LONG myFreeVecPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct TaskPPC* myCreateTaskPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct TagItem* taglist)
+PPCFUNCTION struct TaskPPC* myCreateTaskPPC(struct PrivatePPCBase* PowerPCBase, struct TagItem* taglist)
 {
     struct DebugArgs args;
     args.db_Function = 4 | (1<<8) | (1<<16);
@@ -738,12 +738,8 @@ PPCFUNCTION struct TaskPPC* myCreateTaskPPC(__reg("r3") struct PrivatePPCBase* P
                                                         {
                                                             if (currSnoop->sd_Type == SNOOP_START)
                                                             {
-                                                                ULONG (*runSnoop)(__reg("r2") ULONG, __reg("r3") struct TaskPPC*,
-                                                                                  __reg("r4") ULONG, __reg("r5") struct TaskPPC*,
-                                                                                  __reg("r6") ULONG) = currSnoop->sd_Code;
-                                                                ULONG tempR2 = getR2();
-                                                                runSnoop(currSnoop->sd_Data, newTask, myCode, currTask, CREATOR_PPC);
-                                                                storeR2(tempR2);
+                                                                CallExternal((APTR)currSnoop->sd_Code, (ULONG)currSnoop->sd_Data,
+                                                                             (ULONG)newTask, myCode, (ULONG)currTask, CREATOR_PPC);
                                                             }
                                                             currSnoop = nextSnoop;
                                                         }
@@ -792,7 +788,7 @@ PPCFUNCTION struct TaskPPC* myCreateTaskPPC(__reg("r3") struct PrivatePPCBase* P
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myDeleteTaskPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct TaskPPC* PPCtask)
+PPCFUNCTION VOID myDeleteTaskPPC(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* PPCtask)
 {
     struct DebugArgs args;
     args.db_Function = 5 | (1<<8) | (1<<16);
@@ -837,10 +833,7 @@ PPCFUNCTION VOID myDeleteTaskPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase,
     {
         if (currSnoop->sd_Type == SNOOP_EXIT)
         {
-            ULONG tempR2 = getR2();
-            ULONG (*runSnoop)(__reg("r2") ULONG, __reg("r3") struct TaskPPC*) = currSnoop->sd_Code;
-            runSnoop(currSnoop->sd_Data, PPCtask);
-            storeR2(tempR2);
+            CallExternal((APTR)currSnoop->sd_Code, (ULONG)currSnoop->sd_Data, (ULONG)PPCtask, 0, 0, 0);
         }
         currSnoop = nextSnoop;
     }
@@ -943,7 +936,7 @@ PPCFUNCTION VOID myDeleteTaskPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct TaskPPC* myFindTaskPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") STRPTR name)
+PPCFUNCTION struct TaskPPC* myFindTaskPPC(struct PrivatePPCBase* PowerPCBase, STRPTR name)
 {
     struct DebugArgs args;
     args.db_Function = 6 | (1<<8) | (1<<16);
@@ -982,7 +975,7 @@ PPCFUNCTION struct TaskPPC* myFindTaskPPC(__reg("r3") struct PrivatePPCBase* Pow
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG myInitSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SignalSemaphorePPC* SemaphorePPC)
+PPCFUNCTION LONG myInitSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC)
 {
     struct DebugArgs args;
     args.db_Function = 7 | (1<<8) | (1<<16);
@@ -1015,7 +1008,7 @@ PPCFUNCTION LONG myInitSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPCBa
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myFreeSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SignalSemaphorePPC* SemaphorePPC)
+PPCFUNCTION VOID myFreeSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC)
 {
     struct DebugArgs args;
     args.db_Function = 8 | (1<<8) | (1<<16);
@@ -1040,7 +1033,7 @@ PPCFUNCTION VOID myFreeSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPCBa
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG myAddSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SignalSemaphorePPC* SemaphorePPC)
+PPCFUNCTION LONG myAddSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC)
 {
     struct DebugArgs args;
     args.db_Function = 9 | (1<<8) | (1<<16);
@@ -1071,7 +1064,7 @@ PPCFUNCTION LONG myAddSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPCBas
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myRemSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SignalSemaphorePPC* SemaphorePPC)
+PPCFUNCTION VOID myRemSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC)
 {
     struct DebugArgs args;
     args.db_Function = 10 | (1<<8) | (1<<16);
@@ -1095,7 +1088,7 @@ PPCFUNCTION VOID myRemSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPCBas
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myObtainSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SignalSemaphorePPC* SemaphorePPC)
+PPCFUNCTION VOID myObtainSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC)
 {
     struct DebugArgs args;
     args.db_Function = 11 | (1<<8) | (1<<16) | (2<<17);
@@ -1136,7 +1129,7 @@ PPCFUNCTION VOID myObtainSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPC
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG myAttemptSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SignalSemaphorePPC* SemaphorePPC)
+PPCFUNCTION LONG myAttemptSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC)
 {
     struct DebugArgs args;
     args.db_Function = 12 | (1<<8) | (1<<16);
@@ -1175,7 +1168,7 @@ PPCFUNCTION LONG myAttemptSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerP
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myReleaseSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SignalSemaphorePPC* SemaphorePPC)
+PPCFUNCTION VOID myReleaseSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC)
 {
     struct DebugArgs args;
     args.db_Function = 13 | (1<<8) | (1<<16) | (2<<17);
@@ -1365,7 +1358,7 @@ PPCFUNCTION VOID myReleaseSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerP
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct SignalSemaphorePPC* myFindSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") STRPTR name)
+PPCFUNCTION struct SignalSemaphorePPC* myFindSemaphorePPC(struct PrivatePPCBase* PowerPCBase, STRPTR name)
 {
     struct DebugArgs args;
     args.db_Function = 14 | (1<<8) | (1<<16);
@@ -1390,7 +1383,7 @@ PPCFUNCTION struct SignalSemaphorePPC* myFindSemaphorePPC(__reg("r3") struct Pri
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myInsertPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct List* list, __reg("r5") struct Node* node, __reg("r6") struct Node* pred)
+PPCFUNCTION VOID myInsertPPC(struct PrivatePPCBase* PowerPCBase, struct List* list, struct Node* node, struct Node* pred)
 {
 	if (pred == 0)
 	{
@@ -1438,7 +1431,7 @@ PPCFUNCTION VOID myInsertPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myAddHeadPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct List* list, __reg("r5") struct Node* node)
+PPCFUNCTION VOID myAddHeadPPC(struct PrivatePPCBase* PowerPCBase, struct List* list, struct Node* node)
 {
 	/*
 	 * THE NODE IS LINKED BEFORE THE LIST POINTS AT IT (Michal Schulz, 25 Dec 2026):
@@ -1450,7 +1443,9 @@ PPCFUNCTION VOID myAddHeadPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 	struct Node* succ = list->lh_Head;
 	node->ln_Succ = succ;
 	node->ln_Pred = (struct Node*)list;
+	keepOrder();
 	succ->ln_Pred = node;
+	keepOrder();
 	list->lh_Head = node;
 
 	return;
@@ -1462,13 +1457,15 @@ PPCFUNCTION VOID myAddHeadPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myAddTailPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct List* list, __reg("r5") struct Node* node)
+PPCFUNCTION VOID myAddTailPPC(struct PrivatePPCBase* PowerPCBase, struct List* list, struct Node* node)
 {
 	/* as myAddHeadPPC: the node's own links first, so a backward walk meets no unlinked node */
 	struct Node* tailpred = list->lh_TailPred;
 	node->ln_Succ = (struct Node*)&list->lh_Tail;
 	node->ln_Pred = tailpred;
+	keepOrder();
 	tailpred->ln_Succ = node;
+	keepOrder();
 	list->lh_TailPred = node;
 
 	return;
@@ -1480,7 +1477,7 @@ PPCFUNCTION VOID myAddTailPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myRemovePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct Node* node)
+PPCFUNCTION VOID myRemovePPC(struct PrivatePPCBase* PowerPCBase, struct Node* node)
 {
 	struct Node* succ = node->ln_Succ;
 	struct Node* pred = node->ln_Pred;
@@ -1496,7 +1493,7 @@ PPCFUNCTION VOID myRemovePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct Node* myRemHeadPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct List* list)
+PPCFUNCTION struct Node* myRemHeadPPC(struct PrivatePPCBase* PowerPCBase, struct List* list)
 {
 	struct Node* firstNode = list->lh_Head;
 	struct Node* succ = firstNode->ln_Succ;
@@ -1515,7 +1512,7 @@ PPCFUNCTION struct Node* myRemHeadPPC(__reg("r3") struct PrivatePPCBase* PowerPC
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct Node* myRemTailPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct List* list)
+PPCFUNCTION struct Node* myRemTailPPC(struct PrivatePPCBase* PowerPCBase, struct List* list)
 {
 	struct Node* tailpred = list->lh_TailPred;
 	struct Node* pred = tailpred->ln_Pred;
@@ -1534,7 +1531,7 @@ PPCFUNCTION struct Node* myRemTailPPC(__reg("r3") struct PrivatePPCBase* PowerPC
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myEnqueuePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct List* list, __reg("r5") struct Node* node)
+PPCFUNCTION VOID myEnqueuePPC(struct PrivatePPCBase* PowerPCBase, struct List* list, struct Node* node)
 {
     LONG myPrio = (LONG)node->ln_Pri;
 	struct Node* nextNode = list->lh_Head;
@@ -1564,7 +1561,7 @@ PPCFUNCTION VOID myEnqueuePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct Node* myFindNamePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct List* list, __reg("r5") STRPTR name)
+PPCFUNCTION struct Node* myFindNamePPC(struct PrivatePPCBase* PowerPCBase, struct List* list, STRPTR name)
 {
     struct Node* nxtNode;
 	struct Node* curNode;
@@ -1594,7 +1591,7 @@ PPCFUNCTION struct Node* myFindNamePPC(__reg("r3") struct PrivatePPCBase* PowerP
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct TagItem* myFindTagItemPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG tagvalue, __reg("r5") struct TagItem* taglist)
+PPCFUNCTION struct TagItem* myFindTagItemPPC(struct PrivatePPCBase* PowerPCBase, ULONG tagvalue, struct TagItem* taglist)
 {
 	struct TagItem* myTagItem = NULL;
 
@@ -1618,7 +1615,7 @@ PPCFUNCTION struct TagItem* myFindTagItemPPC(__reg("r3") struct PrivatePPCBase* 
 *
 *********************************************************************************************/
 
-PPCFUNCTION ULONG myGetTagDataPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG tagvalue, __reg("r5") ULONG tagdefault, __reg("r6") struct TagItem* taglist)
+PPCFUNCTION ULONG myGetTagDataPPC(struct PrivatePPCBase* PowerPCBase, ULONG tagvalue, ULONG tagdefault, struct TagItem* taglist)
 {
     ULONG result;
     struct TagItem* myTagItem;
@@ -1641,7 +1638,7 @@ PPCFUNCTION ULONG myGetTagDataPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct TagItem* myNextTagItemPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct TagItem** tagitem)
+PPCFUNCTION struct TagItem* myNextTagItemPPC(struct PrivatePPCBase* PowerPCBase, struct TagItem** tagitem)
 {
 	struct TagItemPtr* tagitemptr = (struct TagItemPtr*)tagitem;
 	struct TagItem* myTagItem;
@@ -1686,7 +1683,7 @@ PPCFUNCTION struct TagItem* myNextTagItemPPC(__reg("r3") struct PrivatePPCBase* 
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG myAllocSignalPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") LONG signum)
+PPCFUNCTION LONG myAllocSignalPPC(struct PrivatePPCBase* PowerPCBase, LONG signum)
 {
     struct DebugArgs args;
     args.db_Function = 15 | (1<<8) | (1<<16);
@@ -1742,7 +1739,7 @@ PPCFUNCTION LONG myAllocSignalPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myFreeSignalPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") LONG signum)
+PPCFUNCTION VOID myFreeSignalPPC(struct PrivatePPCBase* PowerPCBase, LONG signum)
 {
     struct DebugArgs args;
     args.db_Function = 16 | (1<<8) | (1<<16);
@@ -1765,7 +1762,7 @@ PPCFUNCTION VOID myFreeSignalPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION ULONG mySetSignalPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG signals, __reg("r5") ULONG mask)
+PPCFUNCTION ULONG mySetSignalPPC(struct PrivatePPCBase* PowerPCBase, ULONG signals, ULONG mask)
 {
     struct DebugArgs args;
     args.db_Function = 17 | (2<<8) | (1<<16);
@@ -1795,7 +1792,7 @@ PPCFUNCTION ULONG mySetSignalPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID mySignalPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct TaskPPC* task, __reg("r5") ULONG signals)
+PPCFUNCTION VOID mySignalPPC(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* task, ULONG signals)
 {
     struct DebugArgs args;
     args.db_Function = 18 | (2<<8) | (1<<16) | (2<<17);
@@ -1921,7 +1918,7 @@ PPCFUNCTION VOID mySignalPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 *
 *********************************************************************************************/
 
-PPCFUNCTION ULONG myWaitPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG signals)
+PPCFUNCTION ULONG myWaitPPC(struct PrivatePPCBase* PowerPCBase, ULONG signals)
 {
     struct DebugArgs args;
     args.db_Function = 19 | (1<<8) | (1<<16) | (2<<17);
@@ -1980,7 +1977,7 @@ PPCFUNCTION ULONG myWaitPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __re
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG mySetTaskPriPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct TaskPPC* task, __reg("r5") LONG pri)
+PPCFUNCTION LONG mySetTaskPriPPC(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* task, LONG pri)
 {
     struct DebugArgs args;
     args.db_Function = 20 | (2<<8) | (1<<16);
@@ -2033,7 +2030,7 @@ PPCFUNCTION LONG mySetTaskPriPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID mySignal68K(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct Task* task, __reg("r5") ULONG signals)
+PPCFUNCTION VOID mySignal68K(struct PrivatePPCBase* PowerPCBase, struct Task* task, ULONG signals)
 {
     struct DebugArgs args;
     args.db_Function = 21 | (2<<8) | (1<<16);
@@ -2058,7 +2055,7 @@ PPCFUNCTION VOID mySignal68K(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID mySetCache(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG flags, __reg("r5") APTR start, __reg("r6") ULONG length)
+PPCFUNCTION VOID mySetCache(struct PrivatePPCBase* PowerPCBase, ULONG flags, APTR start, ULONG length)
 {
     struct DebugArgs args;
     args.db_Function = 22 | (3<<8) | (1<<16);
@@ -2084,7 +2081,7 @@ PPCFUNCTION VOID mySetCache(__reg("r3") struct PrivatePPCBase* PowerPCBase, __re
 *
 *********************************************************************************************/
 
-PPCFUNCTION APTR mySetExcHandler(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct TagItem* taglist)
+PPCFUNCTION APTR mySetExcHandler(struct PrivatePPCBase* PowerPCBase, struct TagItem* taglist)
 {
     struct DebugArgs args;
     args.db_Function = 23 | (1<<8) | (1<<16);
@@ -2284,7 +2281,7 @@ PPCFUNCTION APTR mySetExcHandler(__reg("r3") struct PrivatePPCBase* PowerPCBase,
      */
     if (excInfo->ei_ExcData.ed_LastExc)
     {
-        while (!((volatile)excInfo->ei_ExcData.ed_LastExc->ed_Flags & EXCF_ACTIVE));
+        while (!(excInfo->ei_ExcData.ed_LastExc->ed_Flags & EXCF_ACTIVE));    //ed_Flags is volatile: read anew each pass
     }
 
     args.db_Arg[0] = (ULONG)excInfo;
@@ -2299,7 +2296,7 @@ PPCFUNCTION APTR mySetExcHandler(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myRemExcHandler(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") APTR xlock)
+PPCFUNCTION VOID myRemExcHandler(struct PrivatePPCBase* PowerPCBase, APTR xlock)
 {
     struct DebugArgs args;
     args.db_Function = 24 | (1<<8) | (1<<16);
@@ -2330,7 +2327,7 @@ PPCFUNCTION VOID myRemExcHandler(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 
             CauseDECInterrupt(PowerPCBase);
 
-            while ((volatile)myInfo->ei_ExcData.ed_LastExc->ed_Flags & EXCF_ACTIVE);
+            while (myInfo->ei_ExcData.ed_LastExc->ed_Flags & EXCF_ACTIVE);
 
             FreeAllExcMem(PowerPCBase, myInfo);
         }
@@ -2347,7 +2344,7 @@ PPCFUNCTION VOID myRemExcHandler(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION ULONG mySuper(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCFUNCTION ULONG mySuper(struct PrivatePPCBase* PowerPCBase)
 {
     /*
      * RECOGNISED BY ADDRESS, as WarpOS (warp.p:803-807, :4588-4602) and
@@ -2367,7 +2364,7 @@ PPCFUNCTION ULONG mySuper(__reg("r3") struct PrivatePPCBase* PowerPCBase)
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myUser(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG key)
+PPCFUNCTION VOID myUser(struct PrivatePPCBase* PowerPCBase, ULONG key)
 {
     if (!(key))
     {
@@ -2384,7 +2381,7 @@ PPCFUNCTION VOID myUser(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r
 *
 *********************************************************************************************/
 
-PPCFUNCTION ULONG mySetHardware(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG flags, __reg("r5") APTR param)
+PPCFUNCTION ULONG mySetHardware(struct PrivatePPCBase* PowerPCBase, ULONG flags, APTR param)
 {
     struct DebugArgs args;
     args.db_Function = 25 | (2<<8) | (1<<16);
@@ -2507,7 +2504,7 @@ PPCFUNCTION ULONG mySetHardware(__reg("r3") struct PrivatePPCBase* PowerPCBase, 
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myModifyFPExc(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG fpflags)
+PPCFUNCTION VOID myModifyFPExc(struct PrivatePPCBase* PowerPCBase, ULONG fpflags)
 {
     struct DebugArgs args;
     args.db_Function = 26 | (1<<8) | (1<<16);
@@ -2563,7 +2560,7 @@ PPCFUNCTION VOID myModifyFPExc(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
 *
 *********************************************************************************************/
 
-PPCFUNCTION ULONG myWaitTime(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG signals, __reg("r5") ULONG time)
+PPCFUNCTION ULONG myWaitTime(struct PrivatePPCBase* PowerPCBase, ULONG signals, ULONG time)
 {
     struct DebugArgs args;
     args.db_Function = 27 | (2<<8) | (1<<16) | (1<<17);
@@ -2669,7 +2666,7 @@ PPCFUNCTION ULONG myWaitTime(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct TaskPtr* myLockTaskList(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCFUNCTION struct TaskPtr* myLockTaskList(struct PrivatePPCBase* PowerPCBase)
 {
 	myObtainSemaphorePPC(PowerPCBase, (struct SignalSemaphorePPC*)&PowerPCBase->pp_SemTaskList);
 	return ((struct TaskPtr*)PowerPCBase->pp_AllTasks.mlh_Head);
@@ -2681,7 +2678,7 @@ PPCFUNCTION struct TaskPtr* myLockTaskList(__reg("r3") struct PrivatePPCBase* Po
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myUnLockTaskList(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCFUNCTION VOID myUnLockTaskList(struct PrivatePPCBase* PowerPCBase)
 {
 	myReleaseSemaphorePPC(PowerPCBase, (struct SignalSemaphorePPC*)&PowerPCBase->pp_SemTaskList);
 	return;
@@ -2693,7 +2690,7 @@ PPCFUNCTION VOID myUnLockTaskList(__reg("r3") struct PrivatePPCBase* PowerPCBase
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID mySetExcMMU(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCFUNCTION VOID mySetExcMMU(struct PrivatePPCBase* PowerPCBase)
 {
     /*
      * A NO-OP, AS IN 17.13b (ppcfunctions.p:491-508, its MMU lines
@@ -2715,7 +2712,7 @@ PPCFUNCTION VOID mySetExcMMU(__reg("r3") struct PrivatePPCBase* PowerPCBase)
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myClearExcMMU(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCFUNCTION VOID myClearExcMMU(struct PrivatePPCBase* PowerPCBase)
 {
     /*
      * A NO-OP, AS IN 17.13b (ppcfunctions.p:516-534, its MMU lines
@@ -2736,7 +2733,7 @@ PPCFUNCTION VOID myClearExcMMU(__reg("r3") struct PrivatePPCBase* PowerPCBase)
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG myChangeStack(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG NewStackSize)
+PPCFUNCTION LONG myChangeStack(struct PrivatePPCBase* PowerPCBase, ULONG NewStackSize)
 {
     struct DebugArgs args;
     args.db_Function = 28 | (1<<8) | (1<<16);
@@ -2812,7 +2809,7 @@ PPCFUNCTION LONG myChangeStack(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myChangeMMU(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG mode)
+PPCFUNCTION VOID myChangeMMU(struct PrivatePPCBase* PowerPCBase, ULONG mode)
 {
     struct DebugArgs args;
     args.db_Function = 29 | (1<<8) | (1<<16);
@@ -2856,7 +2853,7 @@ PPCFUNCTION VOID myChangeMMU(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myGetInfo(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct TagItem* taglist)
+PPCFUNCTION VOID myGetInfo(struct PrivatePPCBase* PowerPCBase, struct TagItem* taglist)
 {
     struct DebugArgs args;
     args.db_Function = 30 | (1<<8) | (1<<16);
@@ -3101,7 +3098,7 @@ PPCFUNCTION VOID myGetInfo(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct MsgPortPPC* myCreateMsgPortPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCFUNCTION struct MsgPortPPC* myCreateMsgPortPPC(struct PrivatePPCBase* PowerPCBase)
 {
     struct DebugArgs args;
     args.db_Function = 31 | (1<<16);
@@ -3159,7 +3156,7 @@ PPCFUNCTION struct MsgPortPPC* myCreateMsgPortPPC(__reg("r3") struct PrivatePPCB
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myDeleteMsgPortPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgPortPPC* port)
+PPCFUNCTION VOID myDeleteMsgPortPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port)
 {
     struct DebugArgs args;
     args.db_Function = 32 | (1<<8) | (1<<16);
@@ -3181,7 +3178,7 @@ PPCFUNCTION VOID myDeleteMsgPortPPC(__reg("r3") struct PrivatePPCBase* PowerPCBa
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myAddPortPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgPortPPC* port)
+PPCFUNCTION VOID myAddPortPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port)
 {
     struct DebugArgs args;
     args.db_Function = 33 | (1<<8) | (1<<16);
@@ -3205,7 +3202,7 @@ PPCFUNCTION VOID myAddPortPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myRemPortPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgPortPPC* port)
+PPCFUNCTION VOID myRemPortPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port)
 {
     struct DebugArgs args;
     args.db_Function = 34 | (1<<8) | (1<<16);
@@ -3227,7 +3224,7 @@ PPCFUNCTION VOID myRemPortPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct MsgPortPPC* myFindPortPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") STRPTR name)
+PPCFUNCTION struct MsgPortPPC* myFindPortPPC(struct PrivatePPCBase* PowerPCBase, STRPTR name)
 {
     struct DebugArgs args;
     args.db_Function = 35 | (1<<8) | (1<<16);
@@ -3252,7 +3249,7 @@ PPCFUNCTION struct MsgPortPPC* myFindPortPPC(__reg("r3") struct PrivatePPCBase* 
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct Message* myWaitPortPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgPortPPC* port)
+PPCFUNCTION struct Message* myWaitPortPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port)
 {
     struct DebugArgs args;
     args.db_Function = 36 | (1<<8) | (1<<16);
@@ -3292,7 +3289,7 @@ PPCFUNCTION struct Message* myWaitPortPPC(__reg("r3") struct PrivatePPCBase* Pow
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myPutMsgPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgPortPPC* port, __reg("r5") struct Message* message)
+PPCFUNCTION VOID myPutMsgPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port, struct Message* message)
 {
     struct DebugArgs args;
     args.db_Function = 37 | (2<<8) | (1<<16) | (2<<17);
@@ -3342,7 +3339,7 @@ PPCFUNCTION VOID myPutMsgPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct Message* myGetMsgPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgPortPPC* port)
+PPCFUNCTION struct Message* myGetMsgPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port)
 {
     struct DebugArgs args;
     args.db_Function = 38 | (1<<8) | (1<<16) | (2<<17);
@@ -3368,7 +3365,7 @@ PPCFUNCTION struct Message* myGetMsgPPC(__reg("r3") struct PrivatePPCBase* Power
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myReplyMsgPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct Message* message)
+PPCFUNCTION VOID myReplyMsgPPC(struct PrivatePPCBase* PowerPCBase, struct Message* message)
 {
     struct DebugArgs args;
     args.db_Function = 39 | (1<<8) | (1<<16) | (2<<17);
@@ -3442,7 +3439,7 @@ PPCFUNCTION VOID myReplyMsgPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myCopyMemPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") APTR source, __reg("r5") APTR dest, __reg("r6") ULONG size)
+PPCFUNCTION VOID myCopyMemPPC(struct PrivatePPCBase* PowerPCBase, APTR source, APTR dest, ULONG size)
 {
     struct DebugArgs args;
     args.db_Function = 40 | (3<<8) | (1<<16) | (2<<17);
@@ -3484,7 +3481,7 @@ PPCFUNCTION VOID myCopyMemPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct Message* myAllocXMsgPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG length, __reg("r5") struct MsgPortPPC* port)
+PPCFUNCTION struct Message* myAllocXMsgPPC(struct PrivatePPCBase* PowerPCBase, ULONG length, struct MsgPortPPC* port)
 {
     struct DebugArgs args;
     args.db_Function = 41 | (2<<8) | (1<<16);
@@ -3521,7 +3518,7 @@ PPCFUNCTION struct Message* myAllocXMsgPPC(__reg("r3") struct PrivatePPCBase* Po
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myFreeXMsgPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct Message* message)
+PPCFUNCTION VOID myFreeXMsgPPC(struct PrivatePPCBase* PowerPCBase, struct Message* message)
 {
 	struct DebugArgs args;
     args.db_Function = 42 | (1<<8) | (1<<16);
@@ -3560,7 +3557,7 @@ PPCFUNCTION VOID myFreeXMsgPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myPutXMsgPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgPort* port, __reg("r5") struct Message* message)
+PPCFUNCTION VOID myPutXMsgPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPort* port, struct Message* message)
 {
     struct DebugArgs args;
     args.db_Function = 43 | (2<<8) | (1<<16);
@@ -3590,7 +3587,7 @@ PPCFUNCTION VOID myPutXMsgPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myGetSysTimePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct timeval* timeval)
+PPCFUNCTION VOID myGetSysTimePPC(struct PrivatePPCBase* PowerPCBase, struct timeval* timeval)
 {
     struct DebugArgs args;
     args.db_Function = 44 | (1<<8) | (1<<16) | (1<<17);
@@ -3632,7 +3629,7 @@ PPCFUNCTION VOID myGetSysTimePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myAddTimePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct timeval* dest, __reg("r5") struct timeval* source)
+PPCFUNCTION VOID myAddTimePPC(struct PrivatePPCBase* PowerPCBase, struct timeval* dest, struct timeval* source)
 {
     ULONG timeSecs = 0;
     LONG timeMicro = dest->tv_micro + source->tv_micro;
@@ -3653,7 +3650,7 @@ PPCFUNCTION VOID myAddTimePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID mySubTimePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct timeval* dest, __reg("r5") struct timeval* source)
+PPCFUNCTION VOID mySubTimePPC(struct PrivatePPCBase* PowerPCBase, struct timeval* dest, struct timeval* source)
 {
     ULONG timeSecs = 0;
     LONG timeMicro = dest->tv_micro - source->tv_micro;
@@ -3674,7 +3671,7 @@ PPCFUNCTION VOID mySubTimePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG myCmpTimePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct timeval* dest, __reg("r5") struct timeval* source)
+PPCFUNCTION LONG myCmpTimePPC(struct PrivatePPCBase* PowerPCBase, struct timeval* dest, struct timeval* source)
 {
     if (dest->tv_secs < source->tv_secs)
     {
@@ -3707,7 +3704,7 @@ PPCFUNCTION LONG myCmpTimePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct MsgPortPPC* mySetReplyPortPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct Message* message, __reg("r5") struct MsgPortPPC* port)
+PPCFUNCTION struct MsgPortPPC* mySetReplyPortPPC(struct PrivatePPCBase* PowerPCBase, struct Message* message, struct MsgPortPPC* port)
 {
     struct DebugArgs args;
     args.db_Function = 45 | (2<<8) | (1<<16);
@@ -3730,7 +3727,7 @@ PPCFUNCTION struct MsgPortPPC* mySetReplyPortPPC(__reg("r3") struct PrivatePPCBa
 *
 *********************************************************************************************/
 
-PPCFUNCTION ULONG mySnoopTask(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct TagItem* taglist)
+PPCFUNCTION ULONG mySnoopTask(struct PrivatePPCBase* PowerPCBase, struct TagItem* taglist)
 {
     struct DebugArgs args;
     args.db_Function = 46 | (1<<8) | (1<<16);
@@ -3790,7 +3787,7 @@ PPCFUNCTION ULONG mySnoopTask(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myEndSnoopTask(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG id)
+PPCFUNCTION VOID myEndSnoopTask(struct PrivatePPCBase* PowerPCBase, ULONG id)
 {
     struct DebugArgs args;
     args.db_Function = 47 | (1<<8) | (1<<16);
@@ -3817,7 +3814,7 @@ PPCFUNCTION VOID myEndSnoopTask(__reg("r3") struct PrivatePPCBase* PowerPCBase, 
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myGetHALInfo(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct TagItem* taglist)
+PPCFUNCTION VOID myGetHALInfo(struct PrivatePPCBase* PowerPCBase, struct TagItem* taglist)
 {
     struct DebugArgs args;
     args.db_Function = 48 | (1<<8) | (1<<16);
@@ -3851,7 +3848,7 @@ PPCFUNCTION VOID myGetHALInfo(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID mySetScheduling(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct TagItem* taglist)
+PPCFUNCTION VOID mySetScheduling(struct PrivatePPCBase* PowerPCBase, struct TagItem* taglist)
 {
     struct DebugArgs args;
     args.db_Function = 49 | (1<<8) | (1<<16);
@@ -3890,7 +3887,7 @@ PPCFUNCTION VOID mySetScheduling(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION struct TaskPPC* myFindTaskByID(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") LONG id)
+PPCFUNCTION struct TaskPPC* myFindTaskByID(struct PrivatePPCBase* PowerPCBase, LONG id)
 {
     struct DebugArgs args;
     args.db_Function = 50 | (1<<8) | (1<<16);
@@ -3925,7 +3922,7 @@ PPCFUNCTION struct TaskPPC* myFindTaskByID(__reg("r3") struct PrivatePPCBase* Po
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG mySetNiceValue(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct TaskPPC* task, __reg("r5") LONG nice)
+PPCFUNCTION LONG mySetNiceValue(struct PrivatePPCBase* PowerPCBase, struct TaskPPC* task, LONG nice)
 {
     struct DebugArgs args;
     args.db_Function = 51 | (2<<8) | (1<<16);
@@ -3966,7 +3963,7 @@ PPCFUNCTION LONG mySetNiceValue(__reg("r3") struct PrivatePPCBase* PowerPCBase, 
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG myTrySemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SignalSemaphorePPC* SemaphorePPC, __reg("r5") ULONG timeout)
+PPCFUNCTION LONG myTrySemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC, ULONG timeout)
 {
     struct DebugArgs args;
     args.db_Function = 52 | (2<<8) | (1<<16);
@@ -4073,7 +4070,7 @@ PPCFUNCTION LONG myTrySemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPCBas
 *
 *********************************************************************************************/
 
-PPCFUNCTION ULONG mySetExceptPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG signals, __reg("r5") ULONG mask, __reg("r6") ULONG flag)
+PPCFUNCTION ULONG mySetExceptPPC(struct PrivatePPCBase* PowerPCBase, ULONG signals, ULONG mask, ULONG flag)
 {
     struct DebugArgs args;
     args.db_Function = 53 | (3<<8) | (1<<16);
@@ -4110,7 +4107,7 @@ PPCFUNCTION ULONG mySetExceptPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myObtainSemaphoreSharedPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SignalSemaphorePPC* SemaphorePPC)
+PPCFUNCTION VOID myObtainSemaphoreSharedPPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC)
 {
     struct DebugArgs args;
     args.db_Function = 54 | (1<<8) | (1<<16);
@@ -4175,7 +4172,7 @@ PPCFUNCTION VOID myObtainSemaphoreSharedPPC(__reg("r3") struct PrivatePPCBase* P
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG myAttemptSemaphoreSharedPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SignalSemaphorePPC* SemaphorePPC)
+PPCFUNCTION LONG myAttemptSemaphoreSharedPPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC)
 {
     struct DebugArgs args;
     args.db_Function = 55 | (1<<8) | (1<<16);
@@ -4212,7 +4209,7 @@ PPCFUNCTION LONG myAttemptSemaphoreSharedPPC(__reg("r3") struct PrivatePPCBase* 
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myProcurePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SignalSemaphorePPC* SemaphorePPC, __reg("r5") struct SemaphoreMessage* SemaphoreMessage)
+PPCFUNCTION VOID myProcurePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC, struct SemaphoreMessage* SemaphoreMessage)
 {
     struct DebugArgs args;
     args.db_Function = 56 | (2<<8) | (1<<16);
@@ -4259,7 +4256,7 @@ PPCFUNCTION VOID myProcurePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myVacatePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SignalSemaphorePPC* SemaphorePPC, __reg("r5") struct SemaphoreMessage* SemaphoreMessage)
+PPCFUNCTION VOID myVacatePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC, struct SemaphoreMessage* SemaphoreMessage)
 {
     struct DebugArgs args;
     args.db_Function = 57 | (2<<8) | (1<<16);
@@ -4304,7 +4301,7 @@ PPCFUNCTION VOID myVacatePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __r
 *
 *********************************************************************************************/
 
-PPCFUNCTION APTR myCreatePoolPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG flags, __reg("r5") ULONG puddle_size, __reg("r6") ULONG thres_size)
+PPCFUNCTION APTR myCreatePoolPPC(struct PrivatePPCBase* PowerPCBase, ULONG flags, ULONG puddle_size, ULONG thres_size)
 {
     struct DebugArgs args;
     args.db_Function = 58 | (3<<8) | (1<<16);
@@ -4343,7 +4340,7 @@ PPCFUNCTION APTR myCreatePoolPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myDeletePoolPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") APTR poolheader)
+PPCFUNCTION VOID myDeletePoolPPC(struct PrivatePPCBase* PowerPCBase, APTR poolheader)
 {
     struct DebugArgs args;
     args.db_Function = 59 | (1<<8) | (1<<16);
@@ -4383,7 +4380,7 @@ PPCFUNCTION VOID myDeletePoolPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION APTR myAllocPooledPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") APTR poolheader, __reg("r5") ULONG size)
+PPCFUNCTION APTR myAllocPooledPPC(struct PrivatePPCBase* PowerPCBase, APTR poolheader, ULONG size)
 {
     struct DebugArgs args;
     args.db_Function = 60 | (2<<8) | (1<<16) | (2<<17);
@@ -4501,7 +4498,7 @@ PPCFUNCTION APTR myAllocPooledPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myFreePooledPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") APTR poolheader, __reg("r5") APTR ptr, __reg("r6") ULONG size)
+PPCFUNCTION VOID myFreePooledPPC(struct PrivatePPCBase* PowerPCBase, APTR poolheader, APTR ptr, ULONG size)
 {
     struct DebugArgs args;
     args.db_Function = 61 | (3<<8) | (1<<16) | (2<<17);
@@ -4589,7 +4586,7 @@ PPCFUNCTION VOID myFreePooledPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase,
 *
 *********************************************************************************************/
 
-PPCFUNCTION APTR myRawDoFmtPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") STRPTR formatstring, __reg("r5") APTR datastream, __reg("r6") APTR (*putchproc)(), __reg("r7") APTR putchdata)
+PPCFUNCTION APTR myRawDoFmtPPC(struct PrivatePPCBase* PowerPCBase, STRPTR formatstring, APTR datastream, APTR (*putchproc)(), APTR putchdata)
 {
     struct DebugArgs args;
     args.db_Function = 62 | (4<<8) | (1<<16) | (1<<17);
@@ -4754,7 +4751,7 @@ PPCFUNCTION APTR myRawDoFmtPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
 
                             if (putchproc)
                             {
-                                rdfData.rd_PutChData  = putchproc(rdfData.rd_PutChData, currChar);
+                                rdfData.rd_PutChData = CallPutCh(putchproc, rdfData.rd_PutChData, currChar);
                             }
                             else
                             {
@@ -4781,7 +4778,7 @@ PPCFUNCTION APTR myRawDoFmtPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
                     }
                     else
                     {
-                        rdfData.rd_PutChData = putchproc(rdfData.rd_PutChData, currChar);
+                        rdfData.rd_PutChData = CallPutCh(putchproc, rdfData.rd_PutChData, currChar);
                     }
                 }
             }
@@ -4796,7 +4793,7 @@ PPCFUNCTION APTR myRawDoFmtPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
             }
             else
             {
-                rdfData.rd_PutChData = putchproc(rdfData.rd_PutChData , currChar);
+                rdfData.rd_PutChData = CallPutCh(putchproc, rdfData.rd_PutChData, currChar);
             }
         }
     }
@@ -4809,7 +4806,7 @@ PPCFUNCTION APTR myRawDoFmtPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
     }
     else
     {
-        rdfData.rd_PutChData = putchproc(rdfData.rd_PutChData , currChar);
+        rdfData.rd_PutChData = CallPutCh(putchproc, rdfData.rd_PutChData, currChar);
     }
 
     return rdfData.rd_DataStream;
@@ -4821,7 +4818,7 @@ PPCFUNCTION APTR myRawDoFmtPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, _
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG myPutPublicMsgPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") STRPTR portname, __reg("r5") struct Message* message)
+PPCFUNCTION LONG myPutPublicMsgPPC(struct PrivatePPCBase* PowerPCBase, STRPTR portname, struct Message* message)
 {
     struct DebugArgs args;
     args.db_Function = 63 | (2<<8) | (1<<16);
@@ -4858,7 +4855,7 @@ PPCFUNCTION LONG myPutPublicMsgPPC(__reg("r3") struct PrivatePPCBase* PowerPCBas
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG myAddUniquePortPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct MsgPortPPC* port)
+PPCFUNCTION LONG myAddUniquePortPPC(struct PrivatePPCBase* PowerPCBase, struct MsgPortPPC* port)
 {
     struct DebugArgs args;
     args.db_Function = 64 | (1<<8) | (1<<16);
@@ -4893,7 +4890,7 @@ PPCFUNCTION LONG myAddUniquePortPPC(__reg("r3") struct PrivatePPCBase* PowerPCBa
 *
 *********************************************************************************************/
 
-PPCFUNCTION LONG myAddUniqueSemaphorePPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct SignalSemaphorePPC* SemaphorePPC)
+PPCFUNCTION LONG myAddUniqueSemaphorePPC(struct PrivatePPCBase* PowerPCBase, struct SignalSemaphorePPC* SemaphorePPC)
 {
     struct DebugArgs args;
     args.db_Function = 65 | (1<<8) | (1<<16);
@@ -4928,7 +4925,7 @@ PPCFUNCTION LONG myAddUniqueSemaphorePPC(__reg("r3") struct PrivatePPCBase* Powe
 *
 *********************************************************************************************/
 
-PPCFUNCTION BOOL myIsExceptionMode(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCFUNCTION BOOL myIsExceptionMode(struct PrivatePPCBase* PowerPCBase)
 {
     BOOL status = PowerPCBase->pp_ExceptionMode;
     return status;
@@ -4940,7 +4937,7 @@ PPCFUNCTION BOOL myIsExceptionMode(__reg("r3") struct PrivatePPCBase* PowerPCBas
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myNewListPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") struct List* list)
+PPCFUNCTION VOID myNewListPPC(struct PrivatePPCBase* PowerPCBase, struct List* list)
 {
 	list->lh_TailPred = (struct Node*)list;
 	list->lh_Tail = 0;
@@ -4955,7 +4952,7 @@ PPCFUNCTION VOID myNewListPPC(__reg("r3") struct PrivatePPCBase* PowerPCBase, __
 *
 *********************************************************************************************/
 
-PPCFUNCTION VOID myCauseInterrupt(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCFUNCTION VOID myCauseInterrupt(struct PrivatePPCBase* PowerPCBase)
 {
     /*
      * E5: THE EXTERNAL-INTERRUPT HANDLERS RUN, AND THIS WAITS FOR THEM. It armed
@@ -5041,7 +5038,7 @@ PPCFUNCTION VOID myResetPPC(void)
  * (mm/mem.c:53-62): THIS MATCHES. At the end of a task Kryten does it (supportppc.c
  * SystemStart), so this is for a task that goes on. Test: tests/freeallmem.
  */
-PPCFUNCTION VOID myFreeAllMem(__reg("r3") struct PrivatePPCBase* PowerPCBase)
+PPCFUNCTION VOID myFreeAllMem(struct PrivatePPCBase* PowerPCBase)
 {
     struct poolHeader* currPool = (struct poolHeader*)PowerPCBase->pp_ThisPPCProc->tp_TaskPools.lh_Head;
     struct poolHeader* nextPool;
@@ -5060,8 +5057,8 @@ PPCFUNCTION VOID myFreeAllMem(__reg("r3") struct PrivatePPCBase* PowerPCBase)
 *
 *********************************************************************************************/
 
-PPCFUNCTION ULONG myRun68KLowLevel(__reg("r3") struct PrivatePPCBase* PowerPCBase, __reg("r4") ULONG Code, __reg("r5") LONG Offset, __reg("r6") ULONG a0,
-                                 __reg("r7") ULONG a1, __reg("r8") ULONG d0, __reg("r9") ULONG d1)
+PPCFUNCTION ULONG myRun68KLowLevel(struct PrivatePPCBase* PowerPCBase, ULONG Code, LONG Offset, ULONG a0,
+                                 ULONG a1, ULONG d0, ULONG d1)
 {
 	struct MsgFrame* myFrame = CreateMsgFramePPC(PowerPCBase);
 
@@ -5101,7 +5098,7 @@ PPCFUNCTION ULONG myRun68KLowLevel(__reg("r3") struct PrivatePPCBase* PowerPCBas
 *
 *********************************************************************************************/
 
-PPCFUNCTION ULONG myCalcTableSize(__reg("r3") struct WarpBase* WarpBase, __reg("r4") ULONG size)
+PPCFUNCTION ULONG myCalcTableSize(struct WarpBase* WarpBase, ULONG size)
 {
 	/* warp.p:1577. Round the requested address space up to a power of two,
 	 * floor it at 8 MB, then divide by 128. The original gets the power of two
@@ -5122,10 +5119,10 @@ PPCFUNCTION ULONG myCalcTableSize(__reg("r3") struct WarpBase* WarpBase, __reg("
 
 /********************************************************************************************/
 
-PPCFUNCTION VOID myAddAddrSpace(__reg("r3") struct WarpBase* WarpBase, __reg("r4") APTR pageTable,
-								__reg("r5") ULONG start, __reg("r6") ULONG end,
-								__reg("r7") ULONG physAddr, __reg("r8") ULONG protMode,
-								__reg("r9") ULONG cacheMode, __reg("r10") ULONG tableSize)
+PPCFUNCTION VOID myAddAddrSpace(struct WarpBase* WarpBase, APTR pageTable,
+								ULONG start, ULONG end,
+								ULONG physAddr, ULONG protMode,
+								ULONG cacheMode, ULONG tableSize)
 {
 	/* NOT IMPLEMENTED YET. warp.p:1608 runs the real work in supervisor mode
 	 * through RunSuperVisor, and AddAddressSpace (warp.p:2876) is close to four
@@ -5143,9 +5140,9 @@ PPCFUNCTION VOID myAddAddrSpace(__reg("r3") struct WarpBase* WarpBase, __reg("r4
 
 /********************************************************************************************/
 
-PPCFUNCTION VOID myRemoveAddrSpace(__reg("r3") struct WarpBase* WarpBase, __reg("r4") APTR pageTable,
-								   __reg("r5") ULONG start, __reg("r6") ULONG end,
-								   __reg("r7") ULONG tableSize, __reg("r8") ULONG vSpace)
+PPCFUNCTION VOID myRemoveAddrSpace(struct WarpBase* WarpBase, APTR pageTable,
+								   ULONG start, ULONG end,
+								   ULONG tableSize, ULONG vSpace)
 {
 	/* NOT IMPLEMENTED YET. See myAddAddrSpace. The real one is warp.p:2415,
 	 * with RemoveAddressSpace at warp.p:3267. */
@@ -5157,9 +5154,9 @@ PPCFUNCTION VOID myRemoveAddrSpace(__reg("r3") struct WarpBase* WarpBase, __reg(
 
 /********************************************************************************************/
 
-PPCFUNCTION ULONG myReadRC(__reg("r3") struct WarpBase* WarpBase, __reg("r4") APTR pageTable,
-						   __reg("r5") ULONG tableSize, __reg("r6") APTR logicalAddr,
-						   __reg("r7") ULONG vSpace)
+PPCFUNCTION ULONG myReadRC(struct WarpBase* WarpBase, APTR pageTable,
+						   ULONG tableSize, APTR logicalAddr,
+						   ULONG vSpace)
 {
 	/* THE FOUR ARGUMENTS OF warp.p's In: block (:2533-2537): the page table,
 	 * its size, the logical address and the virtual space id, -1 for the

@@ -18,12 +18,12 @@
 ## OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 ## SOFTWARE.
 
-.include    constantsppc.i
+.include    "constantsppc.i"
 
 .global     _Exception_Entry, _SmallExcHandler, _DoAlign, _DoDataStore, _FinDataStore
 .global     _FlushICache
 
-.section "kernel","acrx"
+.section kernel,"ax"
 
 #********************************************************************************************
 #
@@ -1097,7 +1097,7 @@ _SmallExcHandler:  #debugdebug to be redone
 #
 #       stmw/lmw ARE SAFE HERE, and the question has been settled rather than
 #       assumed. They are base 32-bit PowerPC Book I, not an optional
-#       extension: vasm accepts them under -mppc32, -m603e, -m750 and -m7400.
+#       extension: the assembler accepts them for every 32-bit PowerPC.
 #       The form is well-made too -- the EA is word-aligned, and rA is r1,
 #       outside the r14-r31 range, an lmw whose base register falls inside the
 #       loaded range being an invalid form.
@@ -1487,15 +1487,15 @@ _DoDataStore:
         bne     .StoreByte
 
 .StoreWord:	
-        loadreg r9,'PUTW'
+        loadreg r9,0x50555457        #'PUTW'
         b       .DoStore
 
 .StoreHalf:	
-        loadreg r9,'PUTH'
+        loadreg r9,0x50555448        #'PUTH'
         b       .DoStore
 
 .StoreByte:	
-        loadreg r9,'PUTB'
+        loadreg r9,0x50555442        #'PUTB'
 
 .DoStore:
         stw     r9,0(r7)
@@ -1514,7 +1514,7 @@ _DoDataStore:
         li      r5,1
 .NoX:   stw     r0,12(r7)
         stw     r6,16(r7)
-        loadreg r9,'GETV'
+        loadreg r9,0x47455456        #'GETV'
         stw     r9,0(r7)
         stw     r3,8(r7)
         li      r4,0
@@ -1647,12 +1647,12 @@ ExcDLoadTLBMiss:
 		mfctr	r0                      #save counter
 		mfspr	r3,DCMP                 #get first compare value
 		addi	r2,r2,-8                #pre dec the pointer
-dm0:
+dload0:
 		mtctr	r1                      #load counter
-dm1:
+dload1:
 		lwzu	r1,8(r2)                #get next pte
 		cmpw	r1,r3                   #see if found pte
-		bdnzf	eq,dm1                  #dec count br if cmp ne and if count not zero
+		bdnzf	eq,dload1                 #dec count br if cmp ne and if count not zero
 		bne     dataSecHash             #if not found set up second hash or exit
 
 		lwz     r1,4(r2)                #load tlb entry lower-word
@@ -1675,7 +1675,7 @@ dataSecHash:
 		ori     r3,r3,PTE_HASHID        #change the compare value
 		li      r1,8                    #load 8 for counter
 		addi	r2,r2,-8                #pre dec for update on load
-		b       dm0                     #try second hash
+		b       dload0                   #try second hash
 
 #********************************************************************************************
 #

@@ -18,9 +18,31 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-void illegal(void) = "\tillegal\n";           //debug function
+#include <libraries/prometheus.h>
 
-ULONG swap32(__reg("d0")ULONG) = "\trol.w\t#8,d0\n\tswap\td0\n\trol.w\t#8,d0\n";
+struct PciDevice;
+
+#define ASM68K static inline __attribute__((always_inline, unused))
+
+/*
+ * The compiler moves no memory access across one of these, "memory" says: the
+ * order of the source is the order the card sees.
+ */
+ASM68K void illegal(void)                       //debug function
+{
+    __asm volatile ("illegal" : : : "memory");
+}
+
+ASM68K void keepOrder(void)                     //the stores before it stay before the stores after it
+{
+    __asm volatile ("" : : : "memory");
+}
+
+ASM68K ULONG swap32(ULONG value)
+{
+    __asm ("rol.w #8,%0\n\tswap %0\n\trol.w #8,%0" : "+d" (value) : : "cc");
+    return value;
+}
 
 static const APTR LibVectors[TOTAL_FUNCS+1];
 
@@ -57,40 +79,80 @@ void kprintf(STRPTR format, ...);
 #define _LVORunCommand          -504
 #define _LVOSystemTagList       -606
 
-#define LIBFUNC68K __entry
-#define FUNC68K __entry
-#define PATCH68K __saveds
+/* called from outside the C code: by a program, by exec or dos, or from functions68k.s */
+#define LIBFUNC68K __attribute__((used))
+#define FUNC68K __attribute__((used))
+#define PATCH68K __attribute__((used))
 
-PATCH68K BPTR   patchLoadSeg   (__reg("d1") STRPTR name, __reg("a6") struct DosLibrary* DOSBase);
-PATCH68K BPTR   patchNewLoadSeg(__reg("d1") STRPTR file, __reg("d2") struct TagItem* tags,
-                       __reg("a6") struct DosLibrary* DOSBase);
-PATCH68K APTR   patchAllocMem  (__reg("d0") ULONG byteSize, __reg("d1") ULONG attributes,
-                       __reg("a6") struct ExecBase* SysBase);
-PATCH68K APTR   patchAddTask   (__reg("a1") struct Task* myTask, __reg("a2") APTR initialPC,
-                       __reg("a3") APTR finalPC, __reg("a6") struct ExecBase* SysBase);
-PATCH68K void   patchRemTask   (__reg("a1") struct Task* myTask, __reg("a6") struct ExecBase* SysBase);
+PATCH68K BPTR   patchLoadSeg   (STRPTR name __asm("d1"), struct DosLibrary* DOSBase __asm("a6"));
+PATCH68K BPTR   patchNewLoadSeg(STRPTR file __asm("d1"), struct TagItem* tags __asm("d2"),
+                       struct DosLibrary* DOSBase __asm("a6"));
+PATCH68K APTR   patchAllocMem  (ULONG byteSize __asm("d0"), ULONG attributes __asm("d1"),
+                       struct ExecBase* SysBase __asm("a6"));
+PATCH68K APTR   patchAddTask   (struct Task* myTask __asm("a1"), APTR initialPC __asm("a2"),
+                       APTR finalPC __asm("a3"), struct ExecBase* SysBase __asm("a6"));
+PATCH68K void   patchRemTask   (struct Task* myTask __asm("a1"), struct ExecBase* SysBase __asm("a6"));
 PATCH68K void   DefaultExitCode(void);
-PATCH68K struct MsgPort* patchCreateProc   (__reg("d1") STRPTR name, __reg("d2") LONG pri, __reg("d3") BPTR segList,
-                       __reg("d4") LONG stackSize, __reg("a6") struct DosLibrary* DOSBase);
-PATCH68K struct Process* patchCreateNewProc(__reg("d1") struct TagItem* tags, __reg("a6") struct DosLibrary* DOSBase);
-PATCH68K LONG   patchRunCommand(__reg("d1") BPTR seg, __reg("d2") LONG stackSize, __reg("d3") STRPTR params,
-                       __reg("d4") LONG paramLen, __reg("a6") struct DosLibrary* DOSBase);
-PATCH68K LONG   patchSystemTagList(__reg("d1") STRPTR command, __reg("d2") struct TagItem* tags,
-                       __reg("a6") struct DosLibrary* DOSBase);
+PATCH68K struct MsgPort* patchCreateProc   (STRPTR name __asm("d1"), LONG pri __asm("d2"), BPTR segList __asm("d3"),
+                       LONG stackSize __asm("d4"), struct DosLibrary* DOSBase __asm("a6"));
+PATCH68K struct Process* patchCreateNewProc(struct TagItem* tags __asm("d1"), struct DosLibrary* DOSBase __asm("a6"));
+PATCH68K LONG   patchRunCommand(BPTR seg __asm("d1"), LONG stackSize __asm("d2"), STRPTR params __asm("d3"),
+                       LONG paramLen __asm("d4"), struct DosLibrary* DOSBase __asm("a6"));
+PATCH68K LONG   patchSystemTagList(STRPTR command __asm("d1"), struct TagItem* tags __asm("d2"),
+                       struct DosLibrary* DOSBase __asm("a6"));
 #define SYSEXIT_SLOTS   16                      //different ROM final PCs patchAddTask can keep; functions68k.s makes as many routines
 extern APTR     SysExitStubs[SYSEXIT_SLOTS];    //functions68k.s: slot n's final PC routine, given to a process whose own is in ROM (P2)
 PATCH68K void   SysExitHelper  (void);   //its cleanup, called with every register saved
 
-void DPutChProc(__reg("d0") UBYTE mychar, __reg("a3") APTR PutChData);
+void DPutChProc(UBYTE mychar __asm("d0"), APTR PutChData __asm("a3"));
 
-ULONG  readmemL (__reg("a0") ULONG base, __reg("d0") ULONG offset) = "\tmove.l\t0(a0,d0.l),d0\n";
-VOID   writememL(__reg("a0") ULONG base, __reg("d0") ULONG offset, __reg("d1") ULONG value) = "\tmove.l\td1,0(a0,d0.l)\n";
-VOID   cinv(__reg("a0") ULONG mem) = "\tdc.w\t$f448\n";
+ASM68K ULONG readmemL(ULONG base, ULONG offset)
+{
+    ULONG value;
 
-struct PPCBase* LibInit(__reg("d0") struct PPCBase *ppcbase,
-              __reg("a0") BPTR seglist, __reg("a6") struct ExecBase* __sys);
+    __asm volatile ("move.l %1,%0" : "=d" (value) : "m" (*(volatile ULONG*)(base + offset)) : "cc", "memory");
+    return value;
+}
 
-BPTR   myExpunge(__reg("a6") struct PPCBase* PowerPCBase);
+ASM68K void writememL(ULONG base, ULONG offset, ULONG value)
+{
+    __asm volatile ("move.l %1,%0" : "=m" (*(volatile ULONG*)(base + offset)) : "d" (value) : "cc", "memory");
+}
+
+ASM68K void cinv(ULONG mem)                     //cinvl dc,(a0)
+{
+    register ULONG a0 __asm("a0") = mem;
+
+    __asm volatile (".word 0xf448" : : "a" (a0) : "memory");
+}
+
+/* A 68k library function by its address, for ID_LL68. Assembler, because GCC 6.5 fails on this call written in C. */
+ASM68K ULONG CallLibrary68K(APTR code, ULONG arg_d0, ULONG arg_d1, ULONG arg_a0, ULONG arg_a1, ULONG base)
+{
+    register ULONG d0 __asm("d0") = arg_d0;
+    register ULONG d1 __asm("d1") = arg_d1;
+    register ULONG a0 __asm("a0") = arg_a0;
+    register ULONG a1 __asm("a1") = arg_a1;
+    register APTR  a3 __asm("a3") = code;
+    register ULONG a6 __asm("a6") = base;
+
+    __asm volatile ("jsr (%4)" : "+d" (d0), "+d" (d1), "+a" (a0), "+a" (a1) : "a" (a3), "a" (a6) : "cc", "memory");
+    return d0;
+}
+
+/* exec's private RawPutChar */
+ASM68K void RawPutCharExec(struct ExecBase* SysBase, UBYTE character)
+{
+    register struct ExecBase* a6 __asm("a6") = SysBase;
+    register ULONG d0 __asm("d0") = character;
+
+    __asm volatile ("jsr -516(%%a6)" : "+d" (d0) : "a" (a6) : "d1", "a0", "a1", "cc", "memory");
+}
+
+struct PPCBase* LibInit(struct PPCBase *ppcbase __asm("d0"),
+              BPTR seglist __asm("a0"), struct ExecBase* __sys __asm("a6"));
+
+BPTR   myExpunge(struct PPCBase* PowerPCBase __asm("a6"));
 
 void   getENVs      (struct InternalConsts* myConsts);
 ULONG  findRadeonMem(struct InternalConsts* myConsts, ULONG* usable);
@@ -98,12 +160,12 @@ void   PrintCrtErr  (struct InternalConsts* myConsts, UBYTE* crterrtext);
 void   PrintError   (struct ExecBase* SysBase, UBYTE* errortext);
 void   PrintErrorArgs(struct ExecBase* SysBase, UBYTE* errortext, APTR args);     //PrintError, args for the %s and %ld in the text
 void   MasterControl(void);
-void   Run68KCode   (__reg("a6") struct ExecBase* SysBase, __reg("a0") struct PPCArgs* PPStruct);
+void   Run68KCode   (struct ExecBase* SysBase __asm("a6"), struct PPCArgs* PPStruct __asm("a0"));
 void   Run68KCall   (struct ExecBase* SysBase, struct PPCArgs* args);     //Run68KCode, with an A1200 TX's buffer for Read() and Write()
-void   commonRemTask(__reg("a1") struct Task* myTask, __reg("d0") ULONG flag, __reg("a6") struct ExecBase* SysBase);
-ULONG  ChangeStackRamLib(__reg("d0") ULONG size, __reg("a6")struct ExecBase* SysBase);
+void   commonRemTask(struct Task* myTask __asm("a1"), ULONG flag __asm("d0"), struct ExecBase* SysBase __asm("a6"));
+ULONG  ChangeStackRamLib(ULONG size __asm("d0"), struct ExecBase* SysBase __asm("a6"));
 
-ULONG  GortInt      (__reg("a1") APTR data, __reg("a5") APTR code);
+ULONG  GortInt      (APTR data __asm("a1"), APTR code __asm("a5"));
 
 struct MsgFrame*  CreateMsgFrame(struct PrivatePPCBase* PowerPCBase);
 struct MsgFrame*  CreateMsgFrameNoClear(struct PrivatePPCBase* PowerPCBase);
@@ -117,38 +179,40 @@ struct InitData *SetupKiller  (struct InternalConsts* myConsts, ULONG devfuncnum
 struct InitData *SetupHarrier (struct InternalConsts* myConsts, ULONG devfuncnum, struct PciDevice* ppcdevice, PCIBoard* pppcdevice, ULONG initPointer);
 struct InitData *SetupMPC107  (struct InternalConsts* myConsts, ULONG devfuncnum, struct PciDevice* ppcdevice, PCIBoard* pppcdevice, ULONG initPointer, ULONG DMAMemory);
 
-struct Library* warpOpen         (__reg("a6") struct Library* WarpBase);
-BPTR            warpClose        (__reg("a6") struct Library* WarpBase);
+struct Library* warpOpen         (struct Library* WarpBase __asm("a6"));
+BPTR            warpClose        (struct Library* WarpBase __asm("a6"));
 
-struct Library* myOpen         (__reg("a6") struct PPCBase* PowerPCBase);
-BPTR            myClose        (__reg("a6") struct PPCBase* PowerPCBase);
-BPTR            myExpunge      (__reg("a6") struct PPCBase* PowerPCBase);
+struct Library* myOpen         (struct PPCBase* PowerPCBase __asm("a6"));
+BPTR            myClose        (struct PPCBase* PowerPCBase __asm("a6"));
+BPTR            myExpunge      (struct PPCBase* PowerPCBase __asm("a6"));
 ULONG           myReserved     (void);
-LONG            myRunPPC       (__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg("a0") struct PPCArgs* PPStruct);
-LONG            myCRunPPC       (__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg("a0") struct PPCArgs* PPStruct);
-LONG            myWaitForPPC   (__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg("a0") struct PPCArgs* PPStruct);
-ULONG           myGetCPU       (__reg("a6") struct PrivatePPCBase* PowerPCBase);
-ULONG           myGetPPCState  (__reg("a6") struct PrivatePPCBase* PowerPCBase);
-struct TaskPPC* myCreatePPCTask(__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg("a0") struct TagItem* TagItems);
+LONG            myRunPPC       (struct PrivatePPCBase* PowerPCBase __asm("a6"), struct PPCArgs* PPStruct __asm("a0"));
+LONG            myCRunPPC       (struct PrivatePPCBase* PowerPCBase __asm("a6"), struct PPCArgs* PPStruct __asm("a0"));
+LONG            myWaitForPPC   (struct PrivatePPCBase* PowerPCBase __asm("a6"), struct PPCArgs* PPStruct __asm("a0"));
+ULONG           myGetCPU       (struct PrivatePPCBase* PowerPCBase __asm("a6"));
+ULONG           myGetPPCState  (struct PrivatePPCBase* PowerPCBase __asm("a6"));
+struct TaskPPC* myCreatePPCTask(struct PrivatePPCBase* PowerPCBase __asm("a6"), struct TagItem* TagItems __asm("a0"));
 
-APTR            myAllocVec32 (__reg("a6") struct PPCBase* PowerPCBase, __reg("d0") ULONG memsize, __reg("d1") ULONG attributes);
-void            myFreeVec32  (__reg("a6") struct PPCBase* PowerPCBase, __reg("a1") APTR memblock);
-struct Message* myAllocXMsg  (__reg("a6") struct PPCBase* PowerPCBase,
-                              __reg("d0") ULONG bodysize, __reg("a0") struct MsgPort* replyport);
-void            myFreeXMsg   (__reg("a6") struct PPCBase* PowerPCBase, __reg("a0") struct Message* myXMsg);
-void            mySetCache68K(__reg("a6") struct PPCBase* PowerPCBase, __reg("d0") ULONG cacheflags,
-                              __reg("a0") APTR start, __reg("d1") ULONG length);
-void         myPowerDebugMode(__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg("d0") ULONG debuglevel);
-void         PutChProc       (__reg("d0") UBYTE mychar, __reg("a3") APTR PutChData);
-void         mySPrintF68K    (__reg("a6") struct PPCBase* PowerPCBase, __reg("a0") STRPTR Formatstring,
-                              __reg("a1") APTR values);
-void         myPutXMsg       (__reg("a6") struct PrivatePPCBase* PowerPCBase, __reg("a0") struct MsgPort* MsgPortPPC,
-                              __reg("a1") struct Message* message);
-void      myCausePPCInterrupt(__reg("a6") struct PrivatePPCBase* PowerPCBase);
+APTR            myAllocVec32 (struct PPCBase* PowerPCBase __asm("a6"), ULONG memsize __asm("d0"), ULONG attributes __asm("d1"));
+void            myFreeVec32  (struct PPCBase* PowerPCBase __asm("a6"), APTR memblock __asm("a1"));
+struct Message* myAllocXMsg  (struct PPCBase* PowerPCBase __asm("a6"),
+                              ULONG bodysize __asm("d0"), struct MsgPort* replyport __asm("a0"));
+void            myFreeXMsg   (struct PPCBase* PowerPCBase __asm("a6"), struct Message* myXMsg __asm("a0"));
+void            mySetCache68K(struct PPCBase* PowerPCBase __asm("a6"), ULONG cacheflags __asm("d0"),
+                              APTR start __asm("a0"), ULONG length __asm("d1"));
+void         myPowerDebugMode(struct PrivatePPCBase* PowerPCBase __asm("a6"), ULONG debuglevel __asm("d0"));
+void         PutChProc       (UBYTE mychar __asm("d0"), APTR PutChData __asm("a3"));
+void         mySPrintF68K    (struct PPCBase* PowerPCBase __asm("a6"), STRPTR Formatstring __asm("a0"),
+                              APTR values __asm("a1"));
+void         myPutXMsg       (struct PrivatePPCBase* PowerPCBase __asm("a6"), struct MsgPort* MsgPortPPC __asm("a0"),
+                              struct Message* message __asm("a1"));
+void      myCausePPCInterrupt(struct PrivatePPCBase* PowerPCBase __asm("a6"));
 
-ULONG ZenInt(__reg("a1") APTR data, __reg("a5") APTR code);
-ULONG GortInt(__reg("a1") APTR data, __reg("a5") APTR code);
+ULONG GortEntry(void);                         //functions68k.s: the two interrupt servers, with the Z flag as exec wants it
+ULONG ZenEntry(void);
+ULONG ZenInt(APTR data __asm("a1"), APTR code __asm("a5"));
+ULONG GortInt(APTR data __asm("a1"), APTR code __asm("a5"));
 
-VOID  MyCopy(__reg("a0") APTR source, __reg("a1") APTR destination, __reg("d0") ULONG size);
+VOID  MyCopy(APTR source __asm("a0"), APTR destination __asm("a1"), ULONG size __asm("d0"));
 VOID  copyLongs(struct ExecBase* SysBase, APTR source, APTR destination, ULONG size);
-VOID  GetClock(__reg("a0") ULONG memory);
+VOID  GetClock(ULONG memory __asm("a0"));

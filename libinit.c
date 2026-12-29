@@ -254,11 +254,9 @@ static const ULONG atiList[] =
 
 #ifdef DEBUG
 
-APTR __DRawPutChar(__reg("a6") void *, __reg("d0") UBYTE MyChar)="\tjsr\t-516(a6)";
+#define DRawPutChar(MyChar) RawPutCharExec(SysBase, (MyChar))
 
-#define DRawPutChar(MyChar) __DRawPutChar(SysBase, (MyChar))
-
-void DPutChProc(__reg("d0") UBYTE mychar, __reg("a3") APTR PutChData)
+void DPutChProc(UBYTE mychar __asm("d0"), APTR PutChData __asm("a3"))
 {
     struct ExecBase* SysBase = (struct ExecBase*)PutChData;
     DRawPutChar(mychar);
@@ -623,8 +621,8 @@ static BOOL findOpenPciGfx(struct InternalConsts* myConsts)
 *
 *********************************************************************************************/
 
-__entry struct PPCBase *LibInit(__reg("d0") struct PPCBase *ppcbase,
-              __reg("a0") BPTR seglist, __reg("a6") struct ExecBase* __sys)
+LIBFUNC68K struct PPCBase *LibInit(struct PPCBase *ppcbase __asm("d0"),
+              BPTR seglist __asm("a0"), struct ExecBase* __sys __asm("a6"))
 {
     struct ExecBase *SysBase;
     struct DosLibrary *DOSBase;
@@ -1663,7 +1661,7 @@ __entry struct PPCBase *LibInit(__reg("d0") struct PPCBase *ppcbase,
     D(("Copied PPC kernel code into place\n"));
 
     struct Interrupt* myInt = &gortNode;       /* L8, static */
-    myInt->is_Code = (APTR)&GortInt;
+    myInt->is_Code = (APTR)&GortEntry;
     myInt->is_Data = NULL;
     myInt->is_Node.ln_Pri = 110;
     myInt->is_Node.ln_Name = "Gort\0";
@@ -1835,7 +1833,7 @@ __entry struct PPCBase *LibInit(__reg("d0") struct PPCBase *ppcbase,
         case DEVICE_MPC8314E:
         {
             struct Interrupt* myInt2 = &zenNode;   /* L8, static */
-            myInt2->is_Code = (APTR)&ZenInt;
+            myInt2->is_Code = (APTR)&ZenEntry;
             myInt2->is_Data = NULL;
             myInt2->is_Node.ln_Pri = -50;
             myInt2->is_Node.ln_Name = "Zen\0";
@@ -2571,7 +2569,10 @@ void resetKiller(struct InternalConsts* myConsts, ULONG configBase, ULONG ppcmem
 
     writememL(configBase, IMMR_RCR, res);
 
-    for (res=0; res<0x10000; res++);
+    for (res=0; res<0x10000; res++)
+    {
+        keepOrder();                 //the wait is the loop itself
+    }
 
     writememL(ppcmemBase, 0x1e0, 0); //force a PCI write cycle.
 
