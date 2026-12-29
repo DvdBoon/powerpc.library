@@ -62,10 +62,11 @@ HEADERS = constants.h libstructs.h Internalsppc.h
 
 all: $(EXE)
 
-$(EXE): $(OBJS68K) $(OBJSPPC) powerpc.ld checkppc.sh
+$(EXE): $(OBJS68K) $(OBJSPPC) powerpc.ld checkppc.sh checkstart.sh
 	@mkdir -p $(dir $@)
 	sh checkppc.sh $(PPC_PREFIX)readelf $(OBJSPPC)
 	$(LD) -s -T powerpc.ld -o $@ $(OBJS68K) $(OBJSPPC)
+	sh checkstart.sh $@ || { rm -f $@; exit 1; }
 
 $(OBJDIR):
 	mkdir -p $@

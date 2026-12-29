@@ -18,6 +18,18 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+/********************************************************************************************
+*
+*	Standard dummy entry of a device/library. It stands before the includes: these hold functions
+*	of their own, and main has to be the first code of hunk 0 (checkstart.sh).
+*
+*********************************************************************************************/
+
+int main (void)
+{
+    return -1;
+}
+
 #include <stdarg.h>
 
 #include <libraries/mediatorpci.h>
@@ -164,17 +176,6 @@ void dbgAfterCleanUp(void)
     return;
 }
 #endif
-
-/********************************************************************************************
-*
-*	Standard dummy entry of a device/library
-*
-*********************************************************************************************/
-
-int main (void)
-{
-    return -1;
-}
 
 /********************************************************************************************
 *
