@@ -81,6 +81,18 @@
 #define QUANTUM_66              333333
 
 /*
+ * THE BUS CLOCK IS MEASURED AT START-UP (measureBusClock in libinit.c) and the
+ * constants above are used when that gives nothing. A time slice is 20 ms, and
+ * the time base runs at a quarter of the bus clock: bus clock / 200, which the
+ * three QUANTUM constants are as well.
+ */
+#define BUSCLOCK_MIN            40000000
+#define BUSCLOCK_MAX            400000000
+#define BUSCLOCK_TICKS          3           /* dos ticks per half of the measurement */
+#define BUSCLOCK_TOLERANCE      1000        /* the halves may differ by 1/1000 */
+#define QUANTUM_DIVIDER         200
+
+/*
  * The V14 proportional-share scheduler's constants, from powerpc.p:25-39.
  * FIXES.md item 18.
  */

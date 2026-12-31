@@ -49,6 +49,9 @@ int main (void)
 #include <hardware/intbits.h>
 #include <exec/interrupts.h>
 
+#include <devices/timer.h>
+#include <proto/timer.h>
+
 #include <dos/var.h>
 #include <dos/dosextens.h>
 
@@ -414,6 +417,134 @@ struct PPCBase *mymakeLibrary(struct InternalConsts *myConsts, ULONG funPointer)
     PowerPCBase->PPC_SysLib = SysBase;
 
     return PowerPCBase;
+}
+
+/********************************************************************************************
+*
+*	Measuring the bus clock of the PPC card
+*
+*********************************************************************************************/
+
+/*
+ * value * factor / divider with a 64 bit product, by shifting: a 68060 has no
+ * 64 bit multiply and divide, and there is no C library here. 0 when the
+ * result does not fit in 32 bits.
+ */
+static ULONG mulDiv(ULONG value, ULONG factor, ULONG divider)
+{
+    ULONG high = 0, low = 0, result = 0, carry;
+    int i;
+
+    for (i = 0; i < 32; i++)
+    {
+        high = (high << 1) | (low >> 31);
+        low <<= 1;
+        if (value & 0x80000000)
+        {
+            low += factor;
+            if (low < factor)
+            {
+                high++;
+            }
+        }
+        value <<= 1;
+    }
+
+    if (high >= divider)
+    {
+        return 0;
+    }
+
+    for (i = 0; i < 32; i++)
+    {
+        carry = high >> 31;
+        high = (high << 1) | (low >> 31);
+        low <<= 1;
+        result <<= 1;
+        if ((carry) || (high >= divider))
+        {
+            high -= divider;
+            result |= 1;
+        }
+    }
+
+    return result;
+}
+
+/* the bus clock from two readings of both clocks: the time base runs at a quarter of it */
+static ULONG clockBetween(ULONG* eclock, ULONG* timebase, int first, int last, ULONG frequency)
+{
+    ULONG ticks = timebase[last] - timebase[first];
+
+    if (ticks >= 0x40000000)
+    {
+        return 0;
+    }
+
+    return mulDiv(ticks << 2, frequency, eclock[last] - eclock[first]);
+}
+
+/*
+ * THE BUS CLOCK, MEASURED. GetSysTimePPC, WaitTime and the time slice follow
+ * pp_BusClock, which was a constant for each card: 1 % too high on a Harrier
+ * whose bus runs at 98.99 MHz (31 Dec 2026). The PPC waits for STATUS_INIT and
+ * writes its time base to page zero all the time (setupPPC); this reads that
+ * word together with the E-clock, three times, about 50 ms apart. Returns 0,
+ * and setupPPC then keeps its constant, when timer.device does not open, when
+ * the two halves do not agree, or when the result is no possible bus clock.
+ */
+static ULONG measureBusClock(struct InternalConsts* myConsts, struct PPCZeroPage* zeroPage)
+{
+    static struct timerequest request;         /* zero at load (BSS) */
+    struct ExecBase* SysBase = myConsts->ic_SysBase;
+    struct DosLibrary* DOSBase = myConsts->ic_DOSBase;
+    struct Device* TimerBase;
+    struct EClockVal now;
+    ULONG eclock[3], timebase[3];
+    ULONG frequency = 0, half1, half2, clock, difference;
+    int i;
+
+    request.tr_node.io_Message.mn_Length = sizeof(struct timerequest);
+
+    if (OpenDevice(TIMERNAME, UNIT_MICROHZ, (struct IORequest*)&request, 0))
+    {
+        D(("Bus clock not measured, no timer.device\n"));
+        return 0;
+    }
+
+    TimerBase = request.tr_node.io_Device;
+
+    for (i = 0; i < 3; i++)
+    {
+        if (i)
+        {
+            Delay(BUSCLOCK_TICKS);
+        }
+
+        Disable();
+        frequency   = ReadEClock(&now);
+        timebase[i] = zeroPage->zp_TimeBase;
+        Enable();
+
+        eclock[i] = now.ev_lo;
+    }
+
+    CloseDevice((struct IORequest*)&request);
+
+    half1 = clockBetween(eclock, timebase, 0, 1, frequency);
+    half2 = clockBetween(eclock, timebase, 1, 2, frequency);
+    clock = clockBetween(eclock, timebase, 0, 2, frequency);
+    difference = (half1 > half2) ? (half1 - half2) : (half2 - half1);
+
+    D(("Bus clock measured: %ld, halves %ld and %ld\n", clock, half1, half2));
+
+    if ((clock < BUSCLOCK_MIN) || (clock > BUSCLOCK_MAX) || (difference > (clock / BUSCLOCK_TOLERANCE)))
+    {
+        D(("Bus clock not usable, the fixed value stays\n"));
+        return 0;
+    }
+
+    return clock;
 }
 
 /********************************************************************************************
@@ -1399,6 +1530,8 @@ LIBFUNC68K struct PPCBase *LibInit(struct PPCBase *ppcbase __asm("d0"),
     myZeroPage = (struct PPCZeroPage*)cardData->id_MemBase;
     myConsts->ic_MemBase = (ULONG)myZeroPage;
 
+    ULONG busClock = measureBusClock(myConsts, myZeroPage);
+
     nameSpace = AllocVec(16L, MEMF_PUBLIC|MEMF_CLEAR|MEMF_REVERSE);
 
     if (!(nameSpace))
@@ -1555,6 +1688,7 @@ LIBFUNC68K struct PPCBase *LibInit(struct PPCBase *ppcbase __asm("d0"),
     }
 
     myBase->pp_DeviceID                = deviceID;
+    myBase->pp_BusClock                = busClock;     /* 0: not measured, setupPPC takes its constant */
     myBase->pp_MirrorList.mlh_Head     = (struct MinNode*)&myBase->pp_MirrorList.mlh_Tail;
     myBase->pp_MirrorList.mlh_TailPred = (struct MinNode*)&myBase->pp_MirrorList.mlh_Head;
     myBase->pp_UtilityBase             = UtilityBase;

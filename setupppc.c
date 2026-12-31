@@ -1211,11 +1211,27 @@ PPCSETUP void setupPPC(struct InitData* initData)
                 
     while (initData->id_Status != STATUS_INIT);
 
+    /*
+     * The time base of a 745x or 744x stands still until HID0[TBEN] is set
+     * (setupCaches, S6), and Reset cleared it. No other CPU gets such a bit here.
+     */
+    if (((getPVR() >> 16) >= 0x8000) && ((getPVR() >> 16) <= 0x8004))
+    {
+        setHID0(getHID0() | HID0_TBEN);
+    }
+
     initData->id_Status = ERR_PPCOK;
     dFlush((ULONG)initData);
 
+    /*
+     * While the PPC waits it keeps its time base in page zero, where the 68k
+     * compares it with the E-clock (measureBusClock, libinit.c). The caches are
+     * still off here, so each value goes straight to memory.
+     */
     while (myZP->zp_Status != STATUS_INIT)
     {
+        myZP->zp_TimeBase = getTBL();
+        sync();
         dInval(0);
     }
     struct PrivatePPCBase* PowerPCBase = (struct PrivatePPCBase*)myZP->zp_PowerPCBase;
@@ -1391,6 +1407,18 @@ PPCSETUP void setupPPC(struct InitData* initData)
             }
             break;
         }
+    }
+
+    /*
+     * THE MEASURED BUS CLOCK, when there is one (measureBusClock, libinit.c); the
+     * values above are the nominal ones. The original measures too, with the CIA
+     * timer read by the PPC, and rounds the result (powerpc.p:1707, :1772): a card
+     * on the PCI bus cannot reach the CIA, and here nothing is rounded.
+     */
+    if (PowerPCBase->pp_BusClock)
+    {
+        busclock = PowerPCBase->pp_BusClock;
+        quantum = busclock / QUANTUM_DIVIDER;
     }
 
     /*

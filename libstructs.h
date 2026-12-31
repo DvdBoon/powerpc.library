@@ -106,6 +106,7 @@ volatile ULONG      zp_DECCounter;
 volatile ULONG      zp_ExcSRR0;
 volatile ULONG      zp_ExcSRR1;
 volatile ULONG      zp_ExcScratch[8];
+volatile ULONG      zp_TimeBase;            //the PPC's time base while it waits for STATUS_INIT (measureBusClock, libinit.c)
 };
 
 struct InternalConsts {

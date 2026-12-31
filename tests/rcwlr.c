@@ -28,7 +28,6 @@
 
 #define IMMR_RCWLR      0x900UL
 #define BUSCLOCK_E300   266666666UL
-#define QUANTUM_E300    1333333UL
 
 /* RCWLR, MPC8349EA RM Table 4-8: bit 0 LBIUCM, bit 1 DDRCM, 2-3 reserved, 4-7 SPMF, 8 reserved, 9-15 COREPLL, 16-31 reserved.
    MPC8315E RM Table 4-8: bit 0 LBCM, bit 1 DDRCM, 2-3 SVCOD, 4-7 SPMF, 8 reserved, 9-15 COREPLL, 16-31 reserved. */
@@ -199,12 +198,12 @@ int main(void)
 
     bus    = getInfo1(GETINFO_BUSCLOCK);
     expBus = BUSCLOCK_E300 >> ddrcm;
-    expQ   = QUANTUM_E300 >> ddrcm;
-    printf("\n  GETINFO_BUSCLOCK %lu, expected %lu; pp_StdQuantum %lu, expected %lu\n", bus, expBus, stdq, expQ);
+    expQ   = bus / 200;
+    printf("\n  GETINFO_BUSCLOCK %lu, expected about %lu; pp_StdQuantum %lu, expected %lu\n", bus, expBus, stdq, expQ);
 
-    if (bus != expBus)
+    if ((bus < (expBus - expBus / 20)) || (bus > (expBus + expBus / 20)))
     {
-        printf("  FAIL  the bus clock the library reports is not the table value shifted by DDRCM\n");
+        printf("  FAIL  the bus clock the library reports is not near the table value shifted by DDRCM\n");
         fails++;
     }
     else
@@ -213,12 +212,12 @@ int main(void)
     }
     if (stdq != expQ)
     {
-        printf("  FAIL  pp_StdQuantum is not the table value shifted by DDRCM\n");
+        printf("  FAIL  pp_StdQuantum is not the bus clock / 200\n");
         fails++;
     }
     else
     {
-        printf("  ok    the quantum follows DDRCM\n");
+        printf("  ok    the quantum follows the bus clock\n");
     }
 
     printf("\n%s\n", fails ? "FAIL" : "PASS");
