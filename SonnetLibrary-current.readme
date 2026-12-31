@@ -488,6 +488,8 @@ Start-up and cards:
   strap; the reset word was read byte-reversed and the wrong bit tested.
 - PCIe M1: the bus clock and the task slice follow its DDRCM strap too (they
   were halved whatever the strap).
+- The bus clock is measured at start-up, so GetSysTimePPC and WaitTime keep
+  the right time on cards that do not run at exactly their nominal clock.
 - PCIe M1: GetCPU() answers CPUF_603E, as GetInfo() does (it answered 0).
 - MPC745x boards: GetCPU() answers CPUF_G4 for a 7445/7455, 7447/7457, 7447A
   or 7448, as GetInfo() does (it answered 0; not run on a 745x board).
