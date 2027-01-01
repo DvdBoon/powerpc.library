@@ -192,6 +192,7 @@ What has changed since 17.16:
   the card's doorbell, for killernic.device (which needs this version).
   If its network stays dead, run cardreset before this library is opened.
   cardreset leaves a card that is already ready alone.
+  killernic.device 0.7 works through openpci.library too (tested on a K1).
 - K1/M1 (PCI): killerusb.device drives the card's USB port under Poseidon
   (tested with 4.5: USB drives, mice, keyboards and hubs). Put it in
   DEVS:USBHardware/ and set it online in Trident once this library can be
@@ -213,7 +214,8 @@ What has changed since 17.16:
   registers there too. Mediator with a K1 or PCI M1: one window over all of its
   PCI memory instead of two that overlapped. Neither has been tested yet.
 - openpci.library is tried before prometheus.library and pci.library (tested on
-  a Rapture and a Harrier behind a Mediator; NOT tested on a Sonnet, K1 or M1).
+  a Rapture and a Harrier behind a Mediator, and on a Harrier and a K1 in a
+  Prometheus; NOT tested on a Sonnet or M1).
   It needs PPCInit in LIBS:PCI/ and as the last line of
   ENVARC:PCI-Configuration. The example file that comes with openpci.library
   can stay as it is above that line. On Ignore there: Harrier BARs 0 to 4;
@@ -225,6 +227,9 @@ What has changed since 17.16:
   This library needs PPCInit 1.4 to get the most out of a 512 MB Harrier: it
   can use three pieces of PCI memory for the card now, was two. On a FireStorm,
   beside a 128 MB Radeon, that is 320 MB instead of 256 MB (tested).
+  A K1 or PCI M1 needs PPCInit 1.6: with an older one the flash memory of the
+  card could lie on top of a graphics card (pixel noise behind the icons with
+  a 256 MB Radeon). BARs 3 and 5 of these cards may be on Ignore too.
 - Harrier: the card stays off the PCI bus while its memory windows are set, so
   that none of them lies on another card for a moment (tested with
   openpci.library and prometheus.library, NOT with pci.library).

@@ -21,7 +21,7 @@ OBJDIR = o/gcc
 # the programs that run on the 68k; every other one is a WarpOS program
 TESTS68K = sigdump bridgebase radeonmem a1200tx harrierwin radeonregs radeontime radeondata \
            netprobe runppcargs initfail stackalign runppcfail xmsgfree ppcalias patches68k \
-           runppc68k mirrorrace mirrorend
+           runppc68k mirrorrace mirrorend k1probe
 
 TESTS    = $(sort $(basename $(wildcard *.c)))
 TESTSPPC = $(filter-out $(TESTS68K),$(TESTS))
